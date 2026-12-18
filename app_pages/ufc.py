@@ -1,5 +1,4 @@
 import base64
-from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
 import html
 import re
@@ -13,7 +12,6 @@ import streamlit as st
 # ---------------------------------------------------------
 LOCAL_TZ = ZoneInfo("America/Chicago")
 ESPN_UFC_URL = "https://site.api.espn.com/apis/site/v2/sports/mma/ufc/scoreboard"
-REQ_HEADERS = {"User-Agent": "Mozilla/5.0"}
 
 
 def clean_html(raw_html: str) -> str:
@@ -133,21 +131,8 @@ def format_event_center_top(ev: dict) -> tuple[str, str]:
 
 
 # ---------------------------------------------------------
-# 2. LIVE UFC API FETCHER & HEADSHOT VERIFICATION
+# 2. LIVE UFC API FETCHER (CACHED FOR 6 HOURS)
 # ---------------------------------------------------------
-def extract_athlete_id(comp_entry: dict, ath: dict) -> str:
-    """Pull ESPN's numeric athlete ID from nested athlete, outer competitor, or profile link."""
-    for candidate in (ath.get("id"), comp_entry.get("id")):
-        if candidate and str(candidate).strip().isdigit():
-            return str(candidate).strip()
-    for link in ath.get("links") or []:
-        href = str(link.get("href") or "")
-        match = re.search(r"/id/(\d+)", href)
-        if match:
-            return match.group(1)
-    return ""
-
-
 def parse_espn_fighter(comp_entry: dict) -> dict:
     ath = comp_entry.get("athlete") or {}
     full_name = str(
@@ -175,11 +160,6 @@ def parse_espn_fighter(comp_entry: dict) -> dict:
     elif isinstance(headshot, str):
         img_url = headshot.strip()
 
-    if not img_url:
-        athlete_id = extract_athlete_id(comp_entry, ath)
-        if athlete_id:
-            img_url = f"https://a.espncdn.com/i/headshots/mma/players/full/{athlete_id}.png"
-
     return {
         "first": first_name,
         "last": last_name,
@@ -189,41 +169,6 @@ def parse_espn_fighter(comp_entry: dict) -> dict:
         "img": img_url,
         "winner": bool(comp_entry.get("winner", False)),
     }
-
-
-def check_image_url(url: str) -> tuple[str, bool]:
-    """Verify an image URL actually returns an image before rendering it."""
-    if not url:
-        return url, False
-    try:
-        with requests.get(url, headers=REQ_HEADERS, stream=True, timeout=2.5) as resp:
-            ctype = resp.headers.get("Content-Type", "").lower()
-            return url, (resp.status_code == 200 and "image" in ctype)
-    except Exception:
-        return url, False
-
-
-def validate_hero_headshots(hero_ev: dict) -> None:
-    """Validate hero and dropdown fighter headshots in parallel so broken images fall back cleanly."""
-    fighters = [hero_ev["fighter_a"], hero_ev["fighter_b"]]
-    for seg_bouts in (hero_ev.get("card") or {}).values():
-        for bout in seg_bouts:
-            fighters.append(bout["a"])
-            fighters.append(bout["b"])
-
-    unique_urls = list({f["img"] for f in fighters if f.get("img")})
-    if not unique_urls:
-        return
-
-    valid_urls = set()
-    with ThreadPoolExecutor(max_workers=8) as pool:
-        for url, is_ok in pool.map(check_image_url, unique_urls):
-            if is_ok:
-                valid_urls.add(url)
-
-    for f in fighters:
-        if f.get("img") and f["img"] not in valid_urls:
-            f["img"] = ""
 
 
 def classify_segment(comp: dict) -> str:
@@ -295,7 +240,7 @@ def fetch_live_ufc_schedule(today_iso: str):
         resp = requests.get(
             ESPN_UFC_URL,
             params={"dates": f"{start_str}-{end_str}", "limit": 50},
-            headers=REQ_HEADERS,
+            headers={"User-Agent": "Mozilla/5.0"},
             timeout=10,
         )
         resp.raise_for_status()
@@ -409,13 +354,13 @@ def fetch_live_ufc_schedule(today_iso: str):
         card_groups: dict[str, list[dict]] = {"MAIN": [], "PRELIMS": [], "EARLY": []}
         for seg_key in ("MAIN", "PRELIMS", "EARLY"):
             seg_bouts = list(reversed([b for b in parsed_bouts if b["seg"] == seg_key]))
-            for pos, b in enumerate(seg_bouts):
+            for b in seg_bouts:
                 if seg_key == "MAIN" and main_event_bout and b["idx"] == main_event_bout["idx"]:
                     continue
                 if seg_key == "MAIN":
-                    slot_lbl = "CO-MAIN" if pos == 1 else "MAIN CARD"
+                    slot_lbl = "CO-MAIN" if len(card_groups["MAIN"]) == 0 else "MAIN CARD"
                 elif seg_key == "PRELIMS":
-                    slot_lbl = "FEATURED" if pos == 0 else "PRELIM"
+                    slot_lbl = "FEATURED" if len(card_groups["PRELIMS"]) == 0 else "PRELIM"
                 else:
                     slot_lbl = "EARLY PRELIM"
                 card_groups[seg_key].append(
@@ -475,9 +420,7 @@ def fetch_live_ufc_schedule(today_iso: str):
         if status_lbl == "COMPLETED":
             main_results = []
             for b in reversed([x for x in parsed_bouts if x["seg"] == "MAIN"] or parsed_bouts[-5:]):
-                if b["a"]["winner"]:
-                    winner, loser = b["a"]["full"], b["b"]["full"]
-                elif b["b"]["winner"]:
+                if b["b"]["winner"] and not b["a"]["winner"]:
                     winner, loser = b["b"]["full"], b["a"]["full"]
                 else:
                     winner, loser = b["a"]["full"], b["b"]["full"]
@@ -498,9 +441,6 @@ def fetch_live_ufc_schedule(today_iso: str):
 
     upcoming_list.sort(key=lambda x: x["iso_date"])
     completed_list.sort(key=lambda x: x["iso_date"], reverse=True)
-
-    if upcoming_list:
-        validate_hero_headshots(upcoming_list[0])
 
     last_ev = completed_list[0] if completed_list else None
     return upcoming_list[:5], last_ev, None
@@ -629,8 +569,10 @@ live_upcoming, live_last, api_error = fetch_live_ufc_schedule(today.isoformat())
 if live_upcoming:
     upcoming = live_upcoming
     last_event = live_last
+    is_live_feed = True
 else:
     upcoming, last_event = load_demo_data(today)
+    is_live_feed = False
 
 hero = upcoming[0]
 future_slate = upcoming[1:5]
@@ -663,8 +605,9 @@ st.markdown(
             background-color: #080A0C;
         }
 
+        /* Clear Streamlit's top toolbar so the Hero bezel is never clipped */
         .block-container {
-            padding-top: 3.8rem !important;
+            padding-top: 4rem !important;
             padding-bottom: 1.5rem !important;
             max-width: 1020px !important;
         }
@@ -731,9 +674,6 @@ st.markdown(
         }
 
         .bezel-countdown {
-            display: inline-flex;
-            align-items: center;
-            gap: 8px;
             color: var(--teal-main);
             font-weight: 700;
         }
@@ -742,10 +682,22 @@ st.markdown(
             color: #FF5A52;
         }
 
-        .live-dot {
+        .pilot-group {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            color: var(--teal-dark);
+        }
+
+        .pilot-led {
             width: 7px;
             height: 7px;
             border-radius: 50%;
+            background: radial-gradient(circle at 35% 35%, var(--teal-light) 0%, var(--teal-main) 55%, var(--teal-deep) 100%);
+            box-shadow: 0 0 0 2px #090C0E, 0 0 8px rgba(0, 168, 181, 0.75);
+        }
+
+        .pilot-led.live {
             background: radial-gradient(circle at 35% 35%, #FF9E99 0%, #FF3B30 55%, #7F1D1D 100%);
             box-shadow: 0 0 0 2px #090C0E, 0 0 10px rgba(255, 59, 48, 0.9);
             animation: pulse-live 1.4s ease-in-out infinite;
@@ -791,9 +743,7 @@ st.markdown(
             pointer-events: none;
         }
 
-        /* -----------------------------------------------------
-           HERO & MATCHING BOUT 4-COLUMN LAYOUT
-           ----------------------------------------------------- */
+        /* Hero & Dropdown 4-Column Layout */
         .hero-surface {
             position: relative;
             z-index: 3;
@@ -826,18 +776,18 @@ st.markdown(
             transform: translateX(-50%);
             height: 126px;
             width: auto;
-            max-width: 175px;
+            max-width: 165px;
             object-fit: contain;
             object-position: bottom center;
             pointer-events: none;
             z-index: 1;
-            -webkit-mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.96) 58%, rgba(0, 0, 0, 0) 100%);
-            mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.96) 58%, rgba(0, 0, 0, 0) 100%);
+            -webkit-mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.95) 55%, rgba(0, 0, 0, 0) 100%);
+            mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.95) 55%, rgba(0, 0, 0, 0) 100%);
         }
 
         .fighter-portrait.live-photo {
-            filter: saturate(0.32) contrast(1.08) brightness(0.95) drop-shadow(0 0 8px rgba(0, 168, 181, 0.22));
-            opacity: 0.9;
+            filter: saturate(0.28) contrast(1.08) brightness(0.9) drop-shadow(0 0 8px rgba(0, 168, 181, 0.25));
+            opacity: 0.82;
         }
 
         .fighter-text {
@@ -898,7 +848,6 @@ st.markdown(
             color: var(--teal-dark);
         }
 
-        /* Center Event Stack */
         .center-stack {
             display: flex;
             flex-direction: column;
@@ -1145,7 +1094,7 @@ st.markdown(
 
         .sub-bout-wrap .fighter-portrait {
             height: 100px;
-            max-width: 140px;
+            max-width: 135px;
         }
 
         .sub-bout-wrap .fighter-last {
@@ -1234,14 +1183,14 @@ st.markdown(
             100% { transform: translateX(-50%); }
         }
 
-        /* Separate Lower Chassis: Future Slate (Hero-Matched Date/Time Right Column) */
+        /* Separate Lower Chassis: Future Slate */
         .slate-row {
             position: relative;
             z-index: 3;
             display: grid;
-            grid-template-columns: minmax(0, 1fr) auto;
+            grid-template-columns: 74px minmax(0, 1fr) auto;
             align-items: center;
-            gap: 20px;
+            gap: 18px;
             padding: 14px 24px;
             border-bottom: 1px solid #0C1619;
             font-variant-numeric: tabular-nums;
@@ -1261,17 +1210,48 @@ st.markdown(
             box-shadow: inset 3px 0 0 var(--teal-main);
         }
 
+        .date-tile {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            background: #070C0E;
+            border: 1px solid #122328;
+            border-radius: 5px;
+            padding: 6px 5px;
+            box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.88);
+            line-height: 1.08;
+        }
+
+        .slate-row.ppv-row .date-tile {
+            border-color: rgba(0, 168, 181, 0.45);
+        }
+
+        .date-mo {
+            font-size: 0.62rem;
+            letter-spacing: 0.16em;
+            color: var(--teal-main);
+            font-weight: 700;
+        }
+
+        .date-num {
+            font-size: 1.18rem;
+            font-weight: 700;
+            color: var(--teal-light);
+            margin-top: 2px;
+        }
+
         .slate-center {
             min-width: 0;
         }
 
         .slate-matchup {
             font-family: 'Barlow Condensed', sans-serif;
-            font-size: clamp(1.2rem, 2.2vw, 1.62rem);
+            font-size: clamp(1.1rem, 2vw, 1.5rem);
             font-weight: 800;
             letter-spacing: 0.03em;
             color: var(--teal-light);
-            line-height: 1.06;
+            line-height: 1.08;
             text-transform: uppercase;
             white-space: nowrap;
             overflow: hidden;
@@ -1280,17 +1260,17 @@ st.markdown(
 
         .slate-sep {
             font-family: 'JetBrains Mono', monospace;
-            font-size: 0.44em;
+            font-size: 0.46em;
             color: var(--teal-dark);
             margin: 0 9px;
             vertical-align: middle;
         }
 
         .slate-sub {
-            font-size: 0.69rem;
+            font-size: 0.68rem;
             letter-spacing: 0.1em;
             color: var(--teal-dark);
-            margin-top: 4px;
+            margin-top: 3px;
             text-transform: uppercase;
             white-space: nowrap;
             overflow: hidden;
@@ -1302,54 +1282,29 @@ st.markdown(
             font-weight: 700;
         }
 
-        .slate-schedule-col {
-            display: flex;
-            flex-direction: column;
-            align-items: flex-end;
-            justify-content: center;
-            border-left: 1px solid #0E1B1E;
-            padding-left: 20px;
-            min-width: 124px;
-            white-space: nowrap;
+        .slate-time-col {
             text-align: right;
+            white-space: nowrap;
         }
 
-        .slate-date-big {
+        .slate-time {
             font-family: 'Barlow Condensed', sans-serif;
-            font-size: clamp(1.38rem, 2.2vw, 1.72rem);
-            font-weight: 800;
-            line-height: 0.98;
-            letter-spacing: 0.04em;
-            color: var(--teal-light);
-            text-transform: uppercase;
-        }
-
-        .slate-row.ppv-row .slate-date-big {
-            text-shadow: 0 0 12px rgba(108, 226, 236, 0.28);
-        }
-
-        .slate-time-sub {
-            margin-top: 4px;
-            display: inline-flex;
-            align-items: baseline;
-            gap: 7px;
-            color: var(--teal-main);
-        }
-
-        .slate-time-lbl {
-            font-family: 'Barlow Condensed', sans-serif;
-            font-size: 0.84rem;
+            font-size: 1.25rem;
             font-weight: 700;
-            letter-spacing: 0.08em;
-            color: var(--teal-dark);
-            text-transform: uppercase;
+            letter-spacing: 0.04em;
+            color: var(--teal-main);
         }
 
-        .slate-time-val {
-            font-family: 'JetBrains Mono', monospace;
-            font-size: 0.78rem;
-            font-weight: 600;
-            color: var(--teal-main);
+        .slate-row.ppv-row .slate-time {
+            color: var(--teal-light);
+            text-shadow: 0 0 10px rgba(108, 226, 236, 0.25);
+        }
+
+        .slate-wk {
+            font-size: 0.62rem;
+            letter-spacing: 0.12em;
+            color: var(--teal-dark);
+            margin-top: 1px;
         }
 
         /* Slim Spoiler-Free Last Event Drawer */
@@ -1469,14 +1424,6 @@ st.markdown(
             }
             .time-list {
                 max-width: 185px;
-            }
-            .slate-row {
-                padding: 13px 16px;
-                gap: 14px;
-            }
-            .slate-schedule-col {
-                padding-left: 14px;
-                min-width: 96px;
             }
         }
         </style>
@@ -1598,8 +1545,9 @@ else:
     main_row_time = main_t
 
 chassis_cls = "chassis ppv-chassis" if hero.get("is_ppv") else "chassis"
+pilot_cls = "pilot-led live" if is_live_now else "pilot-led"
+pilot_label = "LIVE NOW" if is_live_now else ("LIVE FEED" if is_live_feed else "DEMO FEED")
 bezel_cd_cls = "bezel-countdown live" if is_live_now else "bezel-countdown"
-live_dot_html = '<span class="live-dot"></span>' if is_live_now else ""
 
 hero_card = hero.get("card", {})
 panel_main_html = render_dropdown_bouts(hero_card.get("MAIN", []), "MAIN CARD", main_t)
@@ -1608,7 +1556,7 @@ panel_early_html = render_dropdown_bouts(hero_card.get("EARLY", []), "EARLY PREL
 
 ticker_html = build_ticker_html(upcoming)
 
-# Separate Lower Chassis: Future Slate (Big Date Over Small Time)
+# Separate Lower Chassis: Future Slate
 slate_rows = []
 for ev in future_slate:
     _, la = split_fighter_name(ev["fighter_a"])
@@ -1622,16 +1570,17 @@ for ev in future_slate:
     slate_rows.append(
         f"""
         <div class="{row_cls}">
+            <div class="date-tile">
+                <div class="date-mo">{esc(ev["month"])}</div>
+                <div class="date-num">{esc(ev["day"])}</div>
+            </div>
             <div class="slate-center">
                 <div class="slate-matchup">{esc(la)}<span class="slate-sep">&bull;</span>{esc(lb)}</div>
                 <div class="slate-sub"><strong>{esc(ev["event"])}</strong>{title_flag}{loc_suffix}</div>
             </div>
-            <div class="slate-schedule-col">
-                <div class="slate-date-big">{esc(ev["month"])} {esc(ev["day"])}</div>
-                <div class="slate-time-sub">
-                    <span class="slate-time-lbl">MAIN</span>
-                    <span class="slate-time-val">{esc(t_str)}</span>
-                </div>
+            <div class="slate-time-col">
+                <div class="slate-time">{esc(t_str)}</div>
+                <div class="slate-wk">MAIN</div>
             </div>
         </div>
         """
@@ -1682,7 +1631,11 @@ full_html = f"""
         <span class="screw br"></span>
 
         <div class="bezel-bar">
-            <div class="{bezel_cd_cls}">{live_dot_html}<span>{esc(countdown_text)}</span></div>
+            <div class="{bezel_cd_cls}">{esc(countdown_text)}</div>
+            <div class="pilot-group">
+                <span class="{pilot_cls}"></span>
+                <span>{esc(pilot_label)}</span>
+            </div>
         </div>
 
         <div class="glass-cavity">
@@ -1737,4 +1690,58 @@ full_html = f"""
                                 <span class="tri"></span>
                             </label>
 
-                            <label for="drawer-early
+                            <label for="drawer-early" class="time-row tier-3 open-early">
+                                <span class="time-label">EARLY</span>
+                                <span class="time-val">{esc(early_t)}</span>
+                                <span class="tri"></span>
+                            </label>
+                            <label for="drawer-none" class="time-row tier-3 is-active close-early">
+                                <span class="time-label">EARLY</span>
+                                <span class="time-val">{esc(early_t)}</span>
+                                <span class="tri"></span>
+                            </label>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="drawer-panel panel-main">
+                {panel_main_html}
+            </div>
+            <div class="drawer-panel panel-prelims">
+                {panel_prelims_html}
+            </div>
+            <div class="drawer-panel panel-early">
+                {panel_early_html}
+            </div>
+        </div>
+
+        <div class="ticker-rail">
+            <div class="ticker-track">{ticker_html}</div>
+        </div>
+    </div>
+
+    <div class="chassis">
+        <span class="screw tl"></span>
+        <span class="screw tr"></span>
+        <span class="screw bl"></span>
+        <span class="screw br"></span>
+
+        <div class="bezel-bar">
+            <div>UPCOMING SLATE</div>
+            <div>MAIN</div>
+        </div>
+
+        <div class="glass-cavity">
+            {"".join(slate_rows)}
+        </div>
+    </div>
+
+    {last_event_html}
+</div>
+"""
+
+st.markdown(clean_html(full_html), unsafe_allow_html=True)
+
+if api_error:
+    st.caption(f"Live feed unavailable ({api_error}). Displaying demo schedule.")
