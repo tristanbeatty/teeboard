@@ -13,6 +13,8 @@ import streamlit as st
 # ---------------------------------------------------------
 LOCAL_TZ = ZoneInfo("America/Chicago")
 ESPN_UFC_URL = "https://site.api.espn.com/apis/site/v2/sports/mma/ufc/scoreboard"
+ESPN_RANKINGS_URL = "https://site.api.espn.com/apis/site/v2/sports/mma/ufc/rankings"
+UFC_RANKINGS_URL = "https://www.ufc.com/rankings"
 
 
 def clean_html(raw_html: str) -> str:
@@ -22,6 +24,10 @@ def clean_html(raw_html: str) -> str:
 
 def esc(val) -> str:
     return html.escape(str(val or ""), quote=True)
+
+
+def strip_tags(text: str) -> str:
+    return html.unescape(re.sub(r"<[^>]+>", "", str(text or ""))).strip()
 
 
 def get_now_local() -> datetime:
@@ -131,8 +137,162 @@ def format_event_center_top(ev: dict) -> tuple[str, str]:
     return "UFC", raw
 
 
+def normalize_division_label(raw_div: str) -> str:
+    cleaned = re.sub(r"\s+", " ", str(raw_div or "")).strip().upper()
+    cleaned = cleaned.replace("UFC ", "").replace("MEN'S ", "").replace("MENS ", "")
+    cleaned = cleaned.replace("WOMEN'S ", "W. ").replace("WOMENS ", "W. ")
+    return cleaned
+
+
 # ---------------------------------------------------------
-# 2. LIVE UFC API FETCHER (CACHED FOR 6 HOURS)
+# 2. LIVE UFC RANKINGS FETCHER (TOP 3 PER WEIGHT CLASS)
+# ---------------------------------------------------------
+def get_fallback_rankings() -> list[dict]:
+    return [
+        {"division": "HEAVYWEIGHT", "fighters": [("C", "CIRYL GANE"), ("#1", "TOM ASPINALL"), ("#2", "ALEX PEREIRA")]},
+        {"division": "LIGHT HEAVYWEIGHT", "fighters": [("C", "CARLOS ULBERG"), ("#1", "ALEX PEREIRA"), ("#2", "MAGOMED ANKALAEV")]},
+        {"division": "MIDDLEWEIGHT", "fighters": [("C", "SEAN STRICKLAND"), ("#1", "KHAMZAT CHIMAEV"), ("#2", "DRICUS DU PLESSIS")]},
+        {"division": "WELTERWEIGHT", "fighters": [("C", "ISLAM MAKHACHEV"), ("#1", "CARLOS PRATES"), ("#2", "IAN MACHADO GARRY")]},
+        {"division": "LIGHTWEIGHT", "fighters": [("C", "JUSTIN GAETHJE"), ("#1", "ILIA TOPURIA"), ("#2", "ARMAN TSARUKYAN")]},
+        {"division": "FEATHERWEIGHT", "fighters": [("C", "ALEXANDER VOLKANOVSKI"), ("#1", "MOVSAR EVLOEV"), ("#2", "DIEGO LOPES")]},
+        {"division": "BANTAMWEIGHT", "fighters": [("C", "PETR YAN"), ("#1", "MERAB DVALISHVILI"), ("#2", "SONG YADONG")]},
+        {"division": "FLYWEIGHT", "fighters": [("C", "JOSHUA VAN"), ("#1", "MANEL KAPE"), ("#2", "ALEXANDRE PANTOJA")]},
+        {"division": "W. BANTAMWEIGHT", "fighters": [("C", "KAYLA HARRISON"), ("#1", "JOSELYNE EDWARDS"), ("#2", "AILIN PEREZ")]},
+        {"division": "W. FLYWEIGHT", "fighters": [("C", "NATALIA SILVA"), ("#1", "VALENTINA SHEVCHENKO"), ("#2", "ALEXA GRASSO")]},
+        {"division": "W. STRAWWEIGHT", "fighters": [("C", "MACKENZIE DERN"), ("#1", "TATIANA SUAREZ"), ("#2", "ZHANG WEILI")]},
+    ]
+
+
+@st.cache_data(ttl=43200, show_spinner=False)
+def fetch_ufc_top3_rankings() -> list[dict]:
+    """Fetch top 3 fighters (Champion + #1 + #2) for each UFC weight class."""
+    headers = {"User-Agent": "Mozilla/5.0"}
+
+    # Attempt 1: ESPN UFC rankings endpoint
+    try:
+        resp = requests.get(ESPN_RANKINGS_URL, headers=headers, timeout=8)
+        if resp.ok:
+            data = resp.json()
+            parsed = []
+            for group in data.get("rankings") or []:
+                raw_name = str(
+                    group.get("name")
+                    or group.get("shortName")
+                    or group.get("headline")
+                    or ""
+                ).strip()
+                low = raw_name.lower()
+                if not raw_name or "pound" in low or "p4p" in low:
+                    continue
+
+                fighters = []
+                champ = group.get("champion")
+                if isinstance(champ, dict):
+                    c_ath = champ.get("athlete") or champ
+                    c_name = str(
+                        c_ath.get("displayName")
+                        or c_ath.get("fullName")
+                        or c_ath.get("shortName")
+                        or ""
+                    ).strip().upper()
+                    if c_name:
+                        fighters.append(("C", c_name))
+
+                ranks = sorted(
+                    group.get("ranks") or [],
+                    key=lambda r: int(r.get("current", 99)) if str(r.get("current", "")).isdigit() else 99,
+                )
+                for r in ranks:
+                    ath = r.get("athlete") or {}
+                    name = str(
+                        ath.get("displayName")
+                        or ath.get("fullName")
+                        or ath.get("shortName")
+                        or ""
+                    ).strip().upper()
+                    if not name:
+                        continue
+                    cur = r.get("current")
+                    if cur == 0:
+                        if not any(tag == "C" for tag, _ in fighters):
+                            fighters.insert(0, ("C", name))
+                    else:
+                        if not any(existing_name == name for _, existing_name in fighters):
+                            fighters.append((f"#{cur}", name))
+                    if len(fighters) >= 3:
+                        break
+
+                if fighters:
+                    parsed.append(
+                        {
+                            "division": normalize_division_label(raw_name),
+                            "fighters": fighters[:3],
+                        }
+                    )
+
+            if len(parsed) >= 5:
+                return parsed
+    except Exception:
+        pass
+
+    # Attempt 2: Official UFC rankings page
+    try:
+        resp = requests.get(UFC_RANKINGS_URL, headers=headers, timeout=8)
+        if resp.ok and "view-grouping" in resp.text:
+            parsed = []
+            blocks = resp.text.split('class="view-grouping"')[1:]
+            for blk in blocks:
+                h4_match = re.search(r"<h4[^>]*>(.*?)</h4>", blk, re.DOTALL | re.IGNORECASE)
+                if not h4_match:
+                    continue
+                div_raw = strip_tags(h4_match.group(1))
+                low = div_raw.lower()
+                if not div_raw or "pound" in low or "p4p" in low:
+                    continue
+
+                fighters = []
+                champ_match = re.search(
+                    r"<h5[^>]*>.*?<a[^>]*>(.*?)</a>",
+                    blk,
+                    re.DOTALL | re.IGNORECASE,
+                )
+                if champ_match:
+                    c_name = strip_tags(champ_match.group(1)).upper()
+                    if c_name:
+                        fighters.append(("C", c_name))
+
+                contender_matches = re.findall(
+                    r'views-field-title[^>]*>.*?<a[^>]*>(.*?)</a>',
+                    blk,
+                    re.DOTALL | re.IGNORECASE,
+                )
+                rank_num = 1
+                for raw_fighter in contender_matches:
+                    f_name = strip_tags(raw_fighter).upper()
+                    if f_name and not any(existing == f_name for _, existing in fighters):
+                        fighters.append((f"#{rank_num}", f_name))
+                        rank_num += 1
+                    if len(fighters) >= 3:
+                        break
+
+                if fighters:
+                    parsed.append(
+                        {
+                            "division": normalize_division_label(div_raw),
+                            "fighters": fighters[:3],
+                        }
+                    )
+
+            if len(parsed) >= 5:
+                return parsed
+    except Exception:
+        pass
+
+    return get_fallback_rankings()
+
+
+# ---------------------------------------------------------
+# 3. LIVE UFC SCHEDULE API FETCHER (CACHED FOR 6 HOURS)
 # ---------------------------------------------------------
 def extract_fighter_id(comp_entry: dict, ath: dict) -> str:
     raw_id = comp_entry.get("id") or ath.get("id")
@@ -613,12 +773,13 @@ def load_demo_data(today: date):
 
 
 # ---------------------------------------------------------
-# 3. LOAD LIVE DATA (FALLBACK TO DEMO IF UNAVAILABLE)
+# 4. LOAD LIVE DATA & RANKINGS
 # ---------------------------------------------------------
 now_local = get_now_local()
 today = now_local.date()
 
 live_upcoming, live_last, api_error = fetch_live_ufc_schedule(today.isoformat())
+rankings_data = fetch_ufc_top3_rankings()
 
 if live_upcoming:
     upcoming = live_upcoming
@@ -638,7 +799,7 @@ if last_event:
 
 
 # ---------------------------------------------------------
-# 4. MONOCHROME MAKITA TEAL HARDWARE CSS
+# 5. MONOCHROME MAKITA TEAL HARDWARE CSS (TIGHTENED SPACING)
 # ---------------------------------------------------------
 st.markdown(
     clean_html(
@@ -676,13 +837,13 @@ st.markdown(
             background: linear-gradient(168deg, #1E2428 0%, #13171A 48%, #0B0E10 100%);
             border: 1px solid #253036;
             border-radius: 14px;
-            padding: 15px 17px 17px 17px;
+            padding: 14px 16px 16px 16px;
             box-shadow:
                 inset 0 1px 0 rgba(108, 226, 236, 0.14),
                 inset 0 -1px 0 rgba(0, 0, 0, 0.92),
                 0 24px 52px rgba(0, 0, 0, 0.84),
                 0 6px 16px rgba(0, 0, 0, 0.6);
-            margin-bottom: 22px;
+            margin-bottom: 20px;
         }
 
         .chassis.ppv-chassis {
@@ -705,19 +866,19 @@ st.markdown(
                 0 1px 0 rgba(108, 226, 236, 0.08);
             z-index: 8;
         }
-        .screw.tl { top: 10px; left: 10px; }
-        .screw.tr { top: 10px; right: 10px; }
-        .screw.bl { bottom: 10px; left: 10px; }
-        .screw.br { bottom: 10px; right: 10px; }
+        .screw.tl { top: 9px; left: 9px; }
+        .screw.tr { top: 9px; right: 9px; }
+        .screw.bl { bottom: 9px; left: 9px; }
+        .screw.br { bottom: 9px; right: 9px; }
 
         /* Top Bezel Strip */
         .bezel-bar {
             display: flex;
             justify-content: space-between;
             align-items: center;
-            padding: 0 14px 10px 14px;
-            font-size: 0.65rem;
-            letter-spacing: 0.18em;
+            padding: 0 12px 9px 12px;
+            font-size: 0.64rem;
+            letter-spacing: 0.11em;
             color: var(--teal-dark);
             text-transform: uppercase;
             text-shadow: 0 -1px 0 rgba(0, 0, 0, 0.95);
@@ -736,7 +897,7 @@ st.markdown(
         .pilot-group {
             display: inline-flex;
             align-items: center;
-            gap: 8px;
+            gap: 7px;
             color: #FF5A52;
             font-weight: 700;
         }
@@ -782,7 +943,6 @@ st.markdown(
             pointer-events: none;
         }
 
-        /* Hidden Radio State Controllers for Exclusive Dropdowns */
         .drawer-radio {
             position: absolute;
             opacity: 0;
@@ -797,15 +957,15 @@ st.markdown(
         .hero-surface {
             position: relative;
             z-index: 3;
-            padding: 20px 24px 18px 24px;
+            padding: 18px 22px 16px 22px;
             background: radial-gradient(circle at 38% 45%, rgba(0, 168, 181, 0.07), transparent 62%);
         }
 
         .bout-grid {
             display: grid;
-            grid-template-columns: minmax(0, 1.05fr) minmax(118px, 0.72fr) minmax(0, 1.05fr) minmax(156px, 0.85fr);
+            grid-template-columns: minmax(0, 1.05fr) minmax(114px, 0.7fr) minmax(0, 1.05fr) minmax(148px, 0.82fr);
             align-items: center;
-            gap: 12px;
+            gap: 10px;
         }
 
         .fighter-col {
@@ -816,7 +976,7 @@ st.markdown(
             justify-content: flex-end;
             text-align: center;
             min-width: 0;
-            padding-top: 86px;
+            padding-top: 84px;
         }
 
         .fighter-portrait {
@@ -824,7 +984,7 @@ st.markdown(
             top: 0;
             left: 50%;
             transform: translateX(-50%);
-            height: 126px;
+            height: 124px;
             width: auto;
             max-width: 175px;
             object-fit: contain;
@@ -851,10 +1011,10 @@ st.markdown(
             font-family: 'Barlow Condensed', sans-serif;
             font-size: 0.78rem;
             font-weight: 700;
-            letter-spacing: 0.14em;
+            letter-spacing: 0.06em;
             color: var(--teal-main);
-            line-height: 1;
-            margin-bottom: 1px;
+            line-height: 0.98;
+            margin-bottom: 0px;
             text-transform: uppercase;
             text-shadow: 0 2px 6px rgba(0, 0, 0, 0.95);
             white-space: nowrap;
@@ -866,9 +1026,9 @@ st.markdown(
             font-family: 'Barlow Condensed', sans-serif;
             font-size: clamp(1.35rem, 2.5vw, 2.2rem);
             font-weight: 800;
-            letter-spacing: 0.03em;
+            letter-spacing: 0.01em;
             color: var(--teal-light);
-            line-height: 0.98;
+            line-height: 0.94;
             text-transform: uppercase;
             text-shadow:
                 0 2px 10px rgba(0, 0, 0, 0.95),
@@ -879,17 +1039,17 @@ st.markdown(
         }
 
         .fighter-meta {
-            margin-top: 5px;
-            font-size: 0.74rem;
+            margin-top: 3px;
+            font-size: 0.72rem;
             font-weight: 600;
-            letter-spacing: 0.1em;
+            letter-spacing: 0.03em;
             color: var(--teal-main);
             white-space: nowrap;
             font-variant-numeric: tabular-nums;
         }
 
         .fighter-rank {
-            margin-right: 10px;
+            margin-right: 6px;
             color: var(--teal-main);
             font-weight: 700;
         }
@@ -905,20 +1065,20 @@ st.markdown(
             align-items: center;
             justify-content: center;
             text-align: center;
-            gap: 10px;
-            padding: 4px 2px;
+            gap: 6px;
+            padding: 2px;
             min-width: 0;
         }
 
         .center-brand {
-            line-height: 0.95;
+            line-height: 0.9;
         }
 
         .brand-ufc {
             font-family: 'Barlow Condensed', sans-serif;
-            font-size: 1.35rem;
+            font-size: 1.32rem;
             font-weight: 800;
-            letter-spacing: 0.08em;
+            letter-spacing: 0.04em;
             color: var(--teal-dark);
             text-transform: uppercase;
         }
@@ -927,24 +1087,24 @@ st.markdown(
             font-family: 'Barlow Condensed', sans-serif;
             font-size: 1.75rem;
             font-weight: 800;
-            letter-spacing: 0.04em;
+            letter-spacing: 0.015em;
             color: var(--teal-light);
             text-shadow: 0 0 12px rgba(108, 226, 236, 0.32);
             text-transform: uppercase;
         }
 
         .brand-num.fn-text {
-            font-size: 1.15rem;
-            letter-spacing: 0.06em;
-            margin-top: 2px;
+            font-size: 1.12rem;
+            letter-spacing: 0.03em;
+            margin-top: 1px;
         }
 
         .center-venue {
             font-family: 'Barlow Condensed', sans-serif;
-            font-size: 0.8rem;
+            font-size: 0.78rem;
             font-weight: 700;
-            letter-spacing: 0.08em;
-            line-height: 1.15;
+            letter-spacing: 0.03em;
+            line-height: 1.06;
             color: var(--teal-dark);
             text-transform: uppercase;
         }
@@ -956,23 +1116,23 @@ st.markdown(
         }
 
         .center-div {
-            line-height: 1.05;
+            line-height: 0.96;
         }
 
         .div-wt {
             font-family: 'Barlow Condensed', sans-serif;
-            font-size: 0.85rem;
+            font-size: 0.84rem;
             font-weight: 700;
-            letter-spacing: 0.1em;
+            letter-spacing: 0.04em;
             color: var(--teal-dark);
             text-transform: uppercase;
         }
 
         .div-title {
             font-family: 'Barlow Condensed', sans-serif;
-            font-size: 1.35rem;
+            font-size: 1.32rem;
             font-weight: 800;
-            letter-spacing: 0.08em;
+            letter-spacing: 0.04em;
             color: var(--teal-light);
             text-shadow: 0 0 10px rgba(108, 226, 236, 0.3);
             text-transform: uppercase;
@@ -985,22 +1145,22 @@ st.markdown(
             justify-content: center;
             align-items: flex-end;
             border-left: 1px solid #0E1B1E;
-            padding-left: 18px;
+            padding-left: 15px;
             font-variant-numeric: tabular-nums;
             min-width: 0;
         }
 
         .hero-big-readout {
             font-family: 'Barlow Condensed', sans-serif;
-            font-size: clamp(1.8rem, 3vw, 2.55rem);
+            font-size: clamp(1.8rem, 3vw, 2.5rem);
             font-weight: 800;
-            line-height: 0.98;
-            letter-spacing: 0.04em;
+            line-height: 0.94;
+            letter-spacing: 0.015em;
             color: var(--teal-light);
             text-shadow: 0 0 16px rgba(108, 226, 236, 0.36);
             text-transform: uppercase;
             white-space: nowrap;
-            margin-bottom: 10px;
+            margin-bottom: 6px;
         }
 
         .hero-big-readout.live-now {
@@ -1011,17 +1171,17 @@ st.markdown(
         .time-list {
             display: flex;
             flex-direction: column;
-            gap: 4px;
+            gap: 2px;
             width: 100%;
-            max-width: 172px;
+            max-width: 162px;
         }
 
         .time-row {
             display: grid;
-            grid-template-columns: 1fr auto 14px;
+            grid-template-columns: 1fr auto 12px;
             align-items: center;
-            gap: 8px;
-            padding: 4px 6px;
+            gap: 6px;
+            padding: 3px 5px;
             border-radius: 4px;
             cursor: pointer;
             user-select: none;
@@ -1042,18 +1202,19 @@ st.markdown(
 
         .time-label {
             font-family: 'Barlow Condensed', sans-serif;
-            font-size: 0.96rem;
+            font-size: 0.95rem;
             font-weight: 700;
-            letter-spacing: 0.08em;
+            letter-spacing: 0.04em;
             text-align: right;
             text-transform: uppercase;
+            line-height: 1.05;
         }
 
         .time-val {
             font-family: 'JetBrains Mono', monospace;
-            font-size: 0.86rem;
+            font-size: 0.84rem;
             font-weight: 600;
-            letter-spacing: 0.02em;
+            letter-spacing: -0.02em;
             text-align: right;
         }
 
@@ -1064,9 +1225,9 @@ st.markdown(
         .tri {
             width: 0;
             height: 0;
-            border-left: 4.5px solid transparent;
-            border-right: 4.5px solid transparent;
-            border-top: 6px solid currentColor;
+            border-left: 4px solid transparent;
+            border-right: 4px solid transparent;
+            border-top: 5.5px solid currentColor;
             justify-self: center;
             transition: transform 0.16s ease;
         }
@@ -1108,12 +1269,12 @@ st.markdown(
             display: flex;
             justify-content: space-between;
             align-items: center;
-            padding: 9px 24px;
+            padding: 8px 22px;
             background: rgba(0, 168, 181, 0.06);
             border-bottom: 1px solid #0E1A1E;
-            font-size: 0.65rem;
+            font-size: 0.64rem;
             font-weight: 700;
-            letter-spacing: 0.18em;
+            letter-spacing: 0.1em;
             color: var(--teal-main);
             text-transform: uppercase;
         }
@@ -1131,7 +1292,7 @@ st.markdown(
         }
 
         .sub-bout-wrap {
-            padding: 16px 24px 14px 24px;
+            padding: 13px 22px 12px 22px;
             border-bottom: 1px solid #0C1619;
         }
 
@@ -1140,49 +1301,49 @@ st.markdown(
         }
 
         .sub-bout-wrap .fighter-col {
-            padding-top: 66px;
+            padding-top: 64px;
         }
 
         .sub-bout-wrap .fighter-portrait {
-            height: 100px;
+            height: 98px;
             max-width: 145px;
         }
 
         .sub-bout-wrap .fighter-last {
-            font-size: clamp(1.18rem, 2.1vw, 1.75rem);
+            font-size: clamp(1.18rem, 2.1vw, 1.72rem);
         }
 
         .sub-slot-label {
             font-family: 'Barlow Condensed', sans-serif;
-            font-size: 1.25rem;
+            font-size: 1.2rem;
             font-weight: 800;
-            letter-spacing: 0.06em;
+            letter-spacing: 0.03em;
             color: var(--teal-main);
             text-transform: uppercase;
-            line-height: 1.05;
+            line-height: 1;
         }
 
         .sub-rds-label {
-            margin-top: 3px;
-            font-size: 0.72rem;
+            margin-top: 2px;
+            font-size: 0.68rem;
             font-weight: 600;
-            letter-spacing: 0.14em;
+            letter-spacing: 0.07em;
             color: var(--teal-dark);
             text-transform: uppercase;
         }
 
         .empty-drawer {
-            padding: 24px;
+            padding: 20px;
             text-align: center;
-            font-size: 0.72rem;
-            letter-spacing: 0.16em;
+            font-size: 0.7rem;
+            letter-spacing: 0.1em;
             color: var(--teal-dark);
             text-transform: uppercase;
         }
 
-        /* Recessed Ticker Strip */
+        /* Recessed Rankings Ticker Strip */
         .ticker-rail {
-            margin-top: 14px;
+            margin-top: 12px;
             position: relative;
             background: #030506;
             border-radius: 5px;
@@ -1190,17 +1351,19 @@ st.markdown(
             box-shadow:
                 inset 0 3px 10px rgba(0, 0, 0, 0.96),
                 0 1px 0 rgba(108, 226, 236, 0.07);
-            padding: 8px 0;
+            padding: 7px 0;
             overflow: hidden;
             white-space: nowrap;
-            -webkit-mask-image: linear-gradient(90deg, transparent 0%, black 6%, black 94%, transparent 100%);
-            mask-image: linear-gradient(90deg, transparent 0%, black 6%, black 94%, transparent 100%);
+            -webkit-mask-image: linear-gradient(90deg, transparent 0%, black 5%, black 95%, transparent 100%);
+            mask-image: linear-gradient(90deg, transparent 0%, black 5%, black 95%, transparent 100%);
         }
 
         .ticker-track {
             display: inline-block;
             white-space: nowrap;
-            animation: slow-crawl 38s linear infinite;
+            animation-name: slow-crawl;
+            animation-timing-function: linear;
+            animation-iteration-count: infinite;
         }
 
         .ticker-track:hover {
@@ -1209,24 +1372,41 @@ st.markdown(
 
         .ticker-chunk {
             display: inline-block;
-            padding-right: 44px;
-            font-size: 0.74rem;
-            letter-spacing: 0.1em;
+            padding-right: 30px;
+            font-size: 0.72rem;
+            letter-spacing: 0.03em;
             color: var(--teal-dark);
         }
 
-        .ticker-chunk strong {
+        .ticker-div-name {
             color: var(--teal-light);
             font-weight: 700;
+            letter-spacing: 0.05em;
+        }
+
+        .ticker-rank {
+            color: var(--teal-dark);
+            font-weight: 700;
+            margin-right: 3px;
+        }
+
+        .ticker-rank.is-champ {
+            color: var(--teal-light);
         }
 
         .ticker-mid {
             color: var(--teal-main);
+            font-weight: 600;
         }
 
-        .ticker-div {
+        .ticker-slash {
             color: var(--teal-deep);
-            margin: 0 11px;
+            margin: 0 8px;
+        }
+
+        .ticker-dot {
+            color: var(--teal-deep);
+            margin: 0 7px;
         }
 
         @keyframes slow-crawl {
@@ -1234,15 +1414,15 @@ st.markdown(
             100% { transform: translateX(-50%); }
         }
 
-        /* Separate Lower Chassis: Future Slate (Matching Hero Right-Side Date/Time Format) */
+        /* Separate Lower Chassis: Future Slate */
         .slate-row {
             position: relative;
             z-index: 3;
             display: grid;
             grid-template-columns: minmax(0, 1fr) auto;
             align-items: center;
-            gap: 20px;
-            padding: 15px 24px;
+            gap: 16px;
+            padding: 12px 22px;
             border-bottom: 1px solid #0C1619;
             font-variant-numeric: tabular-nums;
             transition: background-color 0.14s ease;
@@ -1267,11 +1447,11 @@ st.markdown(
 
         .slate-matchup {
             font-family: 'Barlow Condensed', sans-serif;
-            font-size: clamp(1.2rem, 2.2vw, 1.65rem);
+            font-size: clamp(1.2rem, 2.2vw, 1.62rem);
             font-weight: 800;
-            letter-spacing: 0.03em;
+            letter-spacing: 0.01em;
             color: var(--teal-light);
-            line-height: 1.06;
+            line-height: 1.02;
             text-transform: uppercase;
             white-space: nowrap;
             overflow: hidden;
@@ -1280,17 +1460,17 @@ st.markdown(
 
         .slate-sep {
             font-family: 'JetBrains Mono', monospace;
-            font-size: 0.45em;
+            font-size: 0.44em;
             color: var(--teal-dark);
-            margin: 0 9px;
+            margin: 0 6px;
             vertical-align: middle;
         }
 
         .slate-sub {
-            font-size: 0.69rem;
-            letter-spacing: 0.1em;
+            font-size: 0.67rem;
+            letter-spacing: 0.04em;
             color: var(--teal-dark);
-            margin-top: 4px;
+            margin-top: 2px;
             text-transform: uppercase;
             white-space: nowrap;
             overflow: hidden;
@@ -1309,17 +1489,17 @@ st.markdown(
             justify-content: center;
             text-align: right;
             border-left: 1px solid #0E1B1E;
-            padding-left: 20px;
-            min-width: 118px;
+            padding-left: 18px;
+            min-width: 110px;
             white-space: nowrap;
         }
 
         .slate-big-date {
             font-family: 'Barlow Condensed', sans-serif;
-            font-size: clamp(1.45rem, 2.2vw, 1.85rem);
+            font-size: clamp(1.42rem, 2.2vw, 1.82rem);
             font-weight: 800;
-            line-height: 0.98;
-            letter-spacing: 0.04em;
+            line-height: 0.94;
+            letter-spacing: 0.015em;
             color: var(--teal-light);
             text-transform: uppercase;
         }
@@ -1329,26 +1509,27 @@ st.markdown(
         }
 
         .slate-sub-time {
-            margin-top: 4px;
+            margin-top: 2px;
             display: inline-flex;
             align-items: baseline;
-            gap: 7px;
+            gap: 5px;
             color: var(--teal-main);
         }
 
         .slate-sub-label {
             font-family: 'Barlow Condensed', sans-serif;
-            font-size: 0.85rem;
+            font-size: 0.84rem;
             font-weight: 700;
-            letter-spacing: 0.08em;
+            letter-spacing: 0.04em;
             color: var(--teal-dark);
             text-transform: uppercase;
         }
 
         .slate-sub-val {
             font-family: 'JetBrains Mono', monospace;
-            font-size: 0.78rem;
+            font-size: 0.76rem;
             font-weight: 600;
+            letter-spacing: -0.02em;
             color: var(--teal-main);
         }
 
@@ -1375,10 +1556,10 @@ st.markdown(
             display: flex;
             justify-content: space-between;
             align-items: center;
-            padding: 12px 20px;
-            font-size: 0.68rem;
+            padding: 11px 18px;
+            font-size: 0.66rem;
             font-weight: 700;
-            letter-spacing: 0.16em;
+            letter-spacing: 0.1em;
             color: var(--teal-dark);
             text-transform: uppercase;
         }
@@ -1389,21 +1570,21 @@ st.markdown(
 
         .last-tag {
             color: var(--teal-light);
-            margin-right: 10px;
+            margin-right: 8px;
         }
 
         .last-body {
             background: #040709;
             border-top: 1px solid #101F24;
-            padding: 8px 20px 14px 20px;
+            padding: 6px 18px 12px 18px;
         }
 
         .result-row {
             display: grid;
-            grid-template-columns: 82px minmax(0, 1fr) auto;
+            grid-template-columns: 78px minmax(0, 1fr) auto;
             align-items: center;
-            gap: 14px;
-            padding: 9px 4px;
+            gap: 12px;
+            padding: 8px 4px;
             border-bottom: 1px solid #0C1619;
         }
 
@@ -1412,8 +1593,9 @@ st.markdown(
         }
 
         .result-wt {
-            font-size: 0.66rem;
+            font-size: 0.64rem;
             font-weight: 700;
+            letter-spacing: 0.03em;
             color: var(--teal-dark);
             white-space: nowrap;
             overflow: hidden;
@@ -1422,9 +1604,9 @@ st.markdown(
 
         .result-names {
             font-family: 'Barlow Condensed', sans-serif;
-            font-size: 1.2rem;
+            font-size: 1.18rem;
             font-weight: 700;
-            letter-spacing: 0.03em;
+            letter-spacing: 0.015em;
             text-transform: uppercase;
             white-space: nowrap;
             overflow: hidden;
@@ -1432,19 +1614,19 @@ st.markdown(
         }
 
         .res-win { color: var(--teal-light); }
-        .res-def { font-family: 'JetBrains Mono', monospace; font-size: 0.55em; color: var(--teal-dark); margin: 0 7px; }
+        .res-def { font-family: 'JetBrains Mono', monospace; font-size: 0.54em; color: var(--teal-dark); margin: 0 5px; }
         .res-lose { color: var(--teal-dark); }
 
         .result-finish {
             text-align: right;
-            font-size: 0.74rem;
+            font-size: 0.72rem;
             font-weight: 700;
             color: var(--teal-main);
             white-space: nowrap;
         }
 
         .result-detail {
-            font-size: 0.6rem;
+            font-size: 0.58rem;
             color: var(--teal-dark);
             margin-top: 1px;
         }
@@ -1452,14 +1634,14 @@ st.markdown(
         @media (max-width: 720px) {
             .bout-grid {
                 grid-template-columns: 1fr 0.72fr 1fr;
-                row-gap: 16px;
+                row-gap: 14px;
             }
             .schedule-col {
                 grid-column: 1 / -1;
                 border-left: none;
                 border-top: 1px solid #0E1B1E;
                 padding-left: 0;
-                padding-top: 14px;
+                padding-top: 12px;
                 flex-direction: row;
                 justify-content: space-between;
                 align-items: center;
@@ -1468,15 +1650,15 @@ st.markdown(
                 margin-bottom: 0;
             }
             .time-list {
-                max-width: 185px;
+                max-width: 175px;
             }
             .slate-row {
-                padding: 14px 16px;
-                gap: 14px;
+                padding: 12px 16px;
+                gap: 12px;
             }
             .slate-schedule-col {
                 padding-left: 14px;
-                min-width: 96px;
+                min-width: 92px;
             }
         }
         </style>
@@ -1487,7 +1669,7 @@ st.markdown(
 
 
 # ---------------------------------------------------------
-# 5. HTML BUILDERS
+# 6. HTML BUILDERS
 # ---------------------------------------------------------
 def render_fighter_col(fighter: dict, flip_silhouette: bool = False) -> str:
     first, last = split_fighter_name(fighter)
@@ -1557,22 +1739,27 @@ def render_dropdown_bouts(bouts: list, section_title: str, start_time: str) -> s
     return header + "".join(rows)
 
 
-def build_ticker_html(events_list: list) -> str:
+def build_rankings_ticker_html(divisions: list[dict]) -> tuple[str, int]:
     chunks = []
-    for ev in events_list:
-        _, last_a = split_fighter_name(ev["fighter_a"])
-        _, last_b = split_fighter_name(ev["fighter_b"])
-        t_main = strip_time_suffix(ev.get("main_card_time", ""))
+    for entry in divisions:
+        div_label = esc(entry["division"])
+        f_parts = []
+        for rank_tag, f_name in entry["fighters"][:3]:
+            r_cls = "ticker-rank is-champ" if rank_tag == "C" else "ticker-rank"
+            f_parts.append(
+                f'<span class="{r_cls}">{esc(rank_tag)}</span>'
+                f'<span class="ticker-mid">{esc(f_name)}</span>'
+            )
+        fighters_joined = '<span class="ticker-dot">&middot;</span>'.join(f_parts)
         chunks.append(
             f'<span class="ticker-chunk">'
-            f'<strong>{esc(ev["short_name"])}</strong>'
-            f'<span class="ticker-div">/</span>'
-            f'<span class="ticker-mid">{esc(last_a)} &bull; {esc(last_b)}</span>'
-            f'<span class="ticker-div">/</span>'
-            f'{esc(ev["month"])} {esc(ev["day"])} &middot; {esc(t_main)}'
+            f'<span class="ticker-div-name">{div_label}</span>'
+            f'<span class="ticker-slash">/</span>'
+            f'{fighters_joined}'
             f'</span>'
         )
-    return "".join(chunks) * 2
+    duration_sec = max(55, len(divisions) * 7)
+    return "".join(chunks) * 2, duration_sec
 
 
 # Hero pieces
@@ -1610,9 +1797,9 @@ panel_main_html = render_dropdown_bouts(hero_card.get("MAIN", []), "MAIN CARD", 
 panel_prelims_html = render_dropdown_bouts(hero_card.get("PRELIMS", []), "PRELIMS", prelim_t)
 panel_early_html = render_dropdown_bouts(hero_card.get("EARLY", []), "EARLY PRELIMS", early_t)
 
-ticker_html = build_ticker_html(upcoming)
+ticker_html, ticker_duration = build_rankings_ticker_html(rankings_data)
 
-# Separate Lower Chassis: Future Slate (Big Date Top, Small Time Underneath)
+# Separate Lower Chassis: Future Slate
 slate_rows = []
 for ev in future_slate:
     _, la = split_fighter_name(ev["fighter_a"])
@@ -1784,7 +1971,7 @@ full_html = f"""
         </div>
 
         <div class="ticker-rail">
-            <div class="ticker-track">{ticker_html}</div>
+            <div class="ticker-track" style="animation-duration: {ticker_duration}s;">{ticker_html}</div>
         </div>
     </div>
 
