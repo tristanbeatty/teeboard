@@ -1,5 +1,7 @@
+from datetime import date, datetime
 import json
 from pathlib import Path
+from zoneinfo import ZoneInfo
 import streamlit as st
 
 
@@ -9,6 +11,23 @@ import streamlit as st
 def clean_html(html: str) -> str:
     """Strip leading indentation so Markdown never treats HTML as a code block."""
     return "\n".join(line.strip() for line in html.splitlines() if line.strip())
+
+
+def get_today_local() -> date:
+    try:
+        return datetime.now(ZoneInfo("America/Chicago")).date()
+    except Exception:
+        return date.today()
+
+
+def is_event_today(ev: dict, today: date) -> bool:
+    iso_val = ev.get("iso_date")
+    if iso_val:
+        try:
+            return date.fromisoformat(str(iso_val)[:10]) == today
+        except ValueError:
+            pass
+    return False
 
 
 def load_ufc_data():
@@ -25,6 +44,7 @@ def load_ufc_data():
         {
             "event": "UFC 324",
             "short_name": "UFC 324",
+            "iso_date": "2026-12-26",
             "date": "SAT, DEC 26",
             "month": "DEC",
             "day": "26",
@@ -40,6 +60,7 @@ def load_ufc_data():
         {
             "event": "UFC FIGHT NIGHT",
             "short_name": "UFC FN",
+            "iso_date": "2027-01-09",
             "date": "SAT, JAN 09",
             "month": "JAN",
             "day": "09",
@@ -55,6 +76,7 @@ def load_ufc_data():
         {
             "event": "UFC 325",
             "short_name": "UFC 325",
+            "iso_date": "2027-01-23",
             "date": "SAT, JAN 23",
             "month": "JAN",
             "day": "23",
@@ -71,7 +93,7 @@ def load_ufc_data():
     return sample_events, False
 
 
-def split_matchup(ev):
+def split_matchup(ev: dict):
     if ev.get("fighter_a") and ev.get("fighter_b"):
         return ev["fighter_a"], ev["fighter_b"]
     text = ev.get("main_event", "TBA vs TBA")
@@ -81,7 +103,7 @@ def split_matchup(ev):
     return text, ""
 
 
-def parse_date_parts(ev):
+def parse_date_parts(ev: dict):
     if ev.get("month") and ev.get("day"):
         return ev.get("weekday", ""), ev["month"], ev["day"]
     raw = ev.get("date", "TBA").replace(",", "").split()
@@ -92,13 +114,15 @@ def parse_date_parts(ev):
     return "", raw[0] if raw else "TBA", ""
 
 
+today = get_today_local()
 events, is_live = load_ufc_data()
 next_event = events[0]
 next_a, next_b = split_matchup(next_event)
 next_wk, next_mo, next_day = parse_date_parts(next_event)
+next_is_today = is_event_today(next_event, today)
 
 # ---------------------------------------------------------
-# 2. PHYSICAL HARDWARE / LED BOARD CSS
+# 2. PHYSICAL HARDWARE / LED BOARD CSS (MAKITA TEAL)
 # ---------------------------------------------------------
 st.markdown(
     clean_html(
@@ -106,13 +130,12 @@ st.markdown(
         <style>
         @import url('https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap');
 
-        /* Subtle dark matte surface behind the physical hardware unit */
         .stApp {
             background-color: #0B0C0E;
         }
 
         .board-stage {
-            max-width: 940px;
+            max-width: 960px;
             margin: 6px auto 24px auto;
             font-family: 'JetBrains Mono', monospace;
             -webkit-font-smoothing: antialiased;
@@ -133,7 +156,7 @@ st.markdown(
             margin-bottom: 20px;
         }
 
-        /* Subtle corner hex screws */
+        /* Corner fasteners */
         .screw {
             position: absolute;
             width: 8px;
@@ -149,7 +172,7 @@ st.markdown(
         .screw.bl { bottom: 10px; left: 10px; }
         .screw.br { bottom: 10px; right: 10px; }
 
-        /* Etched metal nameplate bar at top of bezel */
+        /* Top bezel status strip */
         .bezel-bar {
             display: flex;
             justify-content: space-between;
@@ -163,13 +186,16 @@ st.markdown(
             user-select: none;
         }
 
+        .bezel-bar.right-only {
+            justify-content: flex-end;
+        }
+
         .pilot-group {
             display: inline-flex;
             align-items: center;
             gap: 8px;
         }
 
-        /* Physical recessed jewel LED indicator */
         .pilot-led {
             width: 7px;
             height: 7px;
@@ -181,10 +207,10 @@ st.markdown(
         }
 
         .pilot-led.standby {
-            background: radial-gradient(circle at 35% 35%, #FFE082 0%, #FFB000 55%, #78350F 100%);
+            background: radial-gradient(circle at 35% 35%, #7BEAF4 0%, #00B0BF 55%, #004E56 100%);
             box-shadow:
                 0 0 0 2px #0B0C0E,
-                0 0 7px rgba(255, 176, 0, 0.65);
+                0 0 8px rgba(0, 176, 191, 0.7);
         }
 
         /* Recessed Smoked Glass Display Cavity */
@@ -203,7 +229,6 @@ st.markdown(
             overflow: hidden;
         }
 
-        /* Subtle glass surface sheen */
         .glass-cavity::after {
             content: "";
             position: absolute;
@@ -217,10 +242,10 @@ st.markdown(
             pointer-events: none;
         }
 
-        /* Hero Split Display: Left = Who, Right = When */
+        /* Hero Split Display */
         .hero-grid {
             display: grid;
-            grid-template-columns: 1.7fr 1fr;
+            grid-template-columns: minmax(0, 1.75fr) minmax(220px, 1fr);
             align-items: center;
             padding: 28px 30px;
             gap: 24px;
@@ -228,37 +253,39 @@ st.markdown(
             z-index: 1;
         }
 
-        .event-tag {
-            display: inline-block;
-            font-size: 0.75rem;
-            font-weight: 700;
-            letter-spacing: 0.16em;
-            color: #FFB000;
-            text-shadow: 0 0 10px rgba(255, 176, 0, 0.35);
-            margin-bottom: 10px;
+        .hero-left {
+            min-width: 0;
         }
 
-        .event-tag span {
-            color: #4B5563;
-            text-shadow: none;
-            margin: 0 8px;
+        .event-tag {
+            display: inline-block;
+            font-size: 0.78rem;
+            font-weight: 700;
+            letter-spacing: 0.16em;
+            color: #00B0BF;
+            text-shadow: 0 0 10px rgba(0, 176, 191, 0.35);
+            margin-bottom: 10px;
+            text-transform: uppercase;
         }
 
         .hero-fighters {
             font-family: 'Barlow Condensed', sans-serif;
-            font-size: 2.85rem;
+            font-size: clamp(1.5rem, 3.2vw, 2.75rem);
             font-weight: 800;
-            line-height: 1.02;
+            line-height: 1.05;
             letter-spacing: 0.025em;
             color: #F4F1EA;
             text-shadow: 0 0 14px rgba(244, 241, 234, 0.16);
             text-transform: uppercase;
             margin: 0 0 12px 0;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
         }
 
         .hero-vs {
             font-family: 'JetBrains Mono', monospace;
-            font-size: 0.95rem;
+            font-size: 0.4em;
             font-weight: 600;
             color: #6B7280;
             vertical-align: middle;
@@ -272,9 +299,12 @@ st.markdown(
             letter-spacing: 0.12em;
             color: #6B7280;
             text-transform: uppercase;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
         }
 
-        /* Right Side Time Block (Instant Visual Anchor) */
+        /* Right Side Date / Time Block (Dynamic Emphasis) */
         .hero-time-col {
             border-left: 1px solid #181B21;
             padding-left: 26px;
@@ -284,45 +314,57 @@ st.markdown(
             align-items: flex-end;
             text-align: right;
             font-variant-numeric: tabular-nums;
+            min-width: 0;
         }
 
-        .hero-date {
-            font-size: 0.9rem;
-            font-weight: 600;
-            letter-spacing: 0.16em;
-            color: #CBD5E1;
-            margin-bottom: 4px;
-        }
-
-        .hero-clock {
-            font-size: 2.45rem;
+        .hero-primary {
+            font-size: clamp(1.65rem, 2.6vw, 2.35rem);
             font-weight: 700;
             line-height: 1.05;
-            letter-spacing: -0.02em;
-            color: #FFB000;
+            letter-spacing: -0.01em;
+            color: #00B0BF;
             text-shadow:
-                0 0 16px rgba(255, 176, 0, 0.42),
-                0 0 3px rgba(255, 176, 0, 0.55);
+                0 0 16px rgba(0, 176, 191, 0.42),
+                0 0 3px rgba(0, 176, 191, 0.55);
             white-space: nowrap;
+            text-transform: uppercase;
         }
 
         .hero-tz {
-            font-size: 0.8rem;
+            font-size: 0.78rem;
             font-weight: 600;
-            color: #B47B00;
+            color: #007C87;
             margin-left: 4px;
             letter-spacing: 0.08em;
             text-shadow: none;
         }
 
-        .hero-prelims {
-            margin-top: 10px;
-            font-size: 0.74rem;
+        .hero-secondary {
+            margin-top: 8px;
+            font-size: 0.92rem;
+            font-weight: 600;
             letter-spacing: 0.12em;
-            color: #6B7280;
+            color: #CBD5E1;
+            white-space: nowrap;
+            text-transform: uppercase;
         }
 
-        /* Slim Integrated Recessed Ticker Strip at Bottom of Hero Unit */
+        .hero-secondary-tz {
+            font-size: 0.74rem;
+            color: #6B7280;
+            margin-left: 3px;
+        }
+
+        .hero-prelims {
+            margin-top: 5px;
+            font-size: 0.72rem;
+            letter-spacing: 0.12em;
+            color: #5B6370;
+            white-space: nowrap;
+            text-transform: uppercase;
+        }
+
+        /* Integrated Recessed Ticker Strip */
         .ticker-rail {
             margin-top: 14px;
             position: relative;
@@ -358,9 +400,9 @@ st.markdown(
         }
 
         .ticker-chunk strong {
-            color: #FFB000;
+            color: #00B0BF;
             font-weight: 600;
-            text-shadow: 0 0 8px rgba(255, 176, 0, 0.3);
+            text-shadow: 0 0 8px rgba(0, 176, 191, 0.3);
         }
 
         .ticker-div {
@@ -373,10 +415,10 @@ st.markdown(
             100% { transform: translateX(-50%); }
         }
 
-        /* Lower Module: Scannable Departure-Style Slate */
+        /* Lower Module: Scannable Slate */
         .slate-row {
             display: grid;
-            grid-template-columns: 88px 1fr auto;
+            grid-template-columns: 82px minmax(0, 1fr) auto;
             align-items: center;
             gap: 20px;
             padding: 18px 26px;
@@ -392,7 +434,7 @@ st.markdown(
         }
 
         .slate-row:hover {
-            background-color: rgba(255, 176, 0, 0.035);
+            background-color: rgba(0, 176, 191, 0.045);
         }
 
         .date-tile {
@@ -408,10 +450,14 @@ st.markdown(
             line-height: 1.1;
         }
 
+        .date-tile.today-tile {
+            border-color: rgba(0, 176, 191, 0.45);
+        }
+
         .date-mo {
             font-size: 0.64rem;
             letter-spacing: 0.16em;
-            color: #FFB000;
+            color: #00B0BF;
             font-weight: 700;
         }
 
@@ -422,19 +468,26 @@ st.markdown(
             margin-top: 2px;
         }
 
+        .slate-center {
+            min-width: 0;
+        }
+
         .slate-matchup {
             font-family: 'Barlow Condensed', sans-serif;
-            font-size: 1.55rem;
+            font-size: clamp(1.1rem, 2.1vw, 1.55rem);
             font-weight: 700;
             letter-spacing: 0.03em;
             color: #F4F1EA;
             line-height: 1.1;
             text-transform: uppercase;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
         }
 
         .slate-vs {
             font-family: 'JetBrains Mono', monospace;
-            font-size: 0.72rem;
+            font-size: 0.48em;
             color: #525866;
             margin: 0 7px;
             vertical-align: middle;
@@ -446,6 +499,9 @@ st.markdown(
             color: #6B7280;
             margin-top: 4px;
             text-transform: uppercase;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
         }
 
         .slate-sub strong {
@@ -459,16 +515,26 @@ st.markdown(
         }
 
         .slate-time {
-            font-size: 1.05rem;
+            font-size: 0.95rem;
+            font-weight: 600;
+            color: #CBD5E1;
+        }
+
+        .slate-time.today-highlight {
+            font-size: 1.08rem;
             font-weight: 700;
-            color: #FFB000;
-            text-shadow: 0 0 10px rgba(255, 176, 0, 0.32);
+            color: #00B0BF;
+            text-shadow: 0 0 10px rgba(0, 176, 191, 0.35);
         }
 
         .slate-tz {
             font-size: 0.68rem;
-            color: #78530A;
+            color: #6B7280;
             margin-left: 3px;
+        }
+
+        .slate-time.today-highlight .slate-tz {
+            color: #007C87;
         }
 
         .slate-wk {
@@ -476,6 +542,11 @@ st.markdown(
             letter-spacing: 0.14em;
             color: #525866;
             margin-top: 3px;
+        }
+
+        .slate-wk.today-wk {
+            color: #00B0BF;
+            font-weight: 700;
         }
 
         @media (max-width: 720px) {
@@ -492,11 +563,8 @@ st.markdown(
                 align-items: flex-start;
                 text-align: left;
             }
-            .hero-fighters {
-                font-size: 2.2rem;
-            }
             .slate-row {
-                grid-template-columns: 68px 1fr;
+                grid-template-columns: 68px minmax(0, 1fr);
                 padding: 16px 18px;
                 gap: 14px;
             }
@@ -533,10 +601,19 @@ pilot_class = "pilot-led" if is_live else "pilot-led standby"
 pilot_text = "LIVE FEED" if is_live else "DEMO FEED"
 
 next_tz = next_event.get("timezone", "")
-next_tz_html = f'<span class="hero-tz">{next_tz}</span>' if next_tz else ""
 hero_matchup_html = (
     f'{next_a}<span class="hero-vs">VS</span>{next_b}' if next_b else next_a
 )
+
+# Swap Date and Time emphasis automatically on Fight Day
+if next_is_today:
+    tz_span = f'<span class="hero-tz">{next_tz}</span>' if next_tz else ""
+    hero_primary_html = f'{next_event["main_card_time"]}{tz_span}'
+    hero_secondary_html = f'TODAY &middot; {next_mo} {next_day}'
+else:
+    tz_span = f'<span class="hero-secondary-tz">{next_tz}</span>' if next_tz else ""
+    hero_primary_html = f'{next_wk} {next_mo} {next_day}'.strip()
+    hero_secondary_html = f'MAIN {next_event["main_card_time"]}{tz_span}'
 
 rows_html = []
 for ev in events:
@@ -545,20 +622,27 @@ for ev in events:
     tz = ev.get("timezone", "")
     tz_html = f'<span class="slate-tz">{tz}</span>' if tz else ""
     matchup_html = f'{fa}<span class="slate-vs">VS</span>{fb}' if fb else fa
+    row_today = is_event_today(ev, today)
+
+    tile_cls = "date-tile today-tile" if row_today else "date-tile"
+    time_cls = "slate-time today-highlight" if row_today else "slate-time"
+    wk_cls = "slate-wk today-wk" if row_today else "slate-wk"
+    wk_label = "TODAY · MAIN CARD" if row_today else f"{wk} MAIN CARD"
+
     rows_html.append(
         f"""
         <div class="slate-row">
-            <div class="date-tile">
+            <div class="{tile_cls}">
                 <div class="date-mo">{mo}</div>
                 <div class="date-num">{dy}</div>
             </div>
-            <div>
+            <div class="slate-center">
                 <div class="slate-matchup">{matchup_html}</div>
                 <div class="slate-sub"><strong>{ev["event"]}</strong> &middot; {ev.get("location", "TBA")}</div>
             </div>
             <div class="slate-time-col">
-                <div class="slate-time">{ev["main_card_time"]}{tz_html}</div>
-                <div class="slate-wk">{wk} MAIN CARD</div>
+                <div class="{time_cls}">{ev["main_card_time"]}{tz_html}</div>
+                <div class="{wk_cls}">{wk_label}</div>
             </div>
         </div>
         """
@@ -572,8 +656,7 @@ board_html = f"""
         <span class="screw bl"></span>
         <span class="screw br"></span>
 
-        <div class="bezel-bar">
-            <div>UFC // MAIN DISPLAY</div>
+        <div class="bezel-bar right-only">
             <div class="pilot-group">
                 <span class="{pilot_class}"></span>
                 <span>{pilot_text}</span>
@@ -582,14 +665,14 @@ board_html = f"""
 
         <div class="glass-cavity">
             <div class="hero-grid">
-                <div>
-                    <div class="event-tag">NEXT UP<span>//</span>{next_event["event"]}</div>
+                <div class="hero-left">
+                    <div class="event-tag">{next_event["event"]}</div>
                     <div class="hero-fighters">{hero_matchup_html}</div>
                     <div class="hero-location">{next_event.get("location", "TBA")}</div>
                 </div>
                 <div class="hero-time-col">
-                    <div class="hero-date">{next_wk} {next_mo} {next_day}</div>
-                    <div class="hero-clock">{next_event["main_card_time"]}{next_tz_html}</div>
+                    <div class="hero-primary">{hero_primary_html}</div>
+                    <div class="hero-secondary">{hero_secondary_html}</div>
                     <div class="hero-prelims">PRELIMS {next_event.get("prelim_time", "TBA")}</div>
                 </div>
             </div>
@@ -608,7 +691,7 @@ board_html = f"""
 
         <div class="bezel-bar">
             <div>UPCOMING SLATE</div>
-            <div>MAIN CARD START</div>
+            <div>MAIN CARD</div>
         </div>
 
         <div class="glass-cavity">
