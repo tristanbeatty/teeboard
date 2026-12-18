@@ -1,28 +1,37 @@
 import base64
 from datetime import date, datetime, timedelta
-import json
-from pathlib import Path
+import html
+import re
 from zoneinfo import ZoneInfo
+import requests
 import streamlit as st
 
 
 # ---------------------------------------------------------
 # 1. HELPERS & SILHOUETTE GENERATOR (MAKITA TEAL)
 # ---------------------------------------------------------
-def clean_html(html: str) -> str:
+LOCAL_TZ = ZoneInfo("America/Chicago")
+ESPN_UFC_URL = "https://site.api.espn.com/apis/site/v2/sports/mma/ufc/scoreboard"
+
+
+def clean_html(raw_html: str) -> str:
     """Strip leading indentation and blank lines so Markdown renders raw HTML cleanly."""
-    return "\n".join(line.strip() for line in html.splitlines() if line.strip())
+    return "\n".join(line.strip() for line in raw_html.splitlines() if line.strip())
+
+
+def esc(val) -> str:
+    return html.escape(str(val or ""), quote=True)
 
 
 def get_now_local() -> datetime:
     try:
-        return datetime.now(ZoneInfo("America/Chicago"))
+        return datetime.now(LOCAL_TZ)
     except Exception:
         return datetime.now()
 
 
 def make_silhouette_uri(flip: bool = False) -> str:
-    """Generate a Makita Teal fighter silhouette that fades cleanly into dark glass."""
+    """Generate a Makita Teal fighter silhouette fallback."""
     transform = ' transform="translate(220,0) scale(-1,1)"' if flip else ""
     svg = (
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 220">'
@@ -49,6 +58,20 @@ SILHOUETTE_LEFT = make_silhouette_uri(flip=False)
 SILHOUETTE_RIGHT = make_silhouette_uri(flip=True)
 
 
+def parse_iso_dt_local(iso_str: str):
+    """Parse an ISO UTC timestamp and convert it to US Central Time."""
+    if not iso_str:
+        return None
+    try:
+        cleaned = str(iso_str).strip().replace("Z", "+00:00")
+        dt = datetime.fromisoformat(cleaned)
+        if dt.tzinfo is None:
+            return dt.replace(tzinfo=LOCAL_TZ)
+        return dt.astimezone(LOCAL_TZ)
+    except Exception:
+        return None
+
+
 def parse_iso_date(iso_str: str):
     try:
         return date.fromisoformat(str(iso_str)[:10])
@@ -56,8 +79,22 @@ def parse_iso_date(iso_str: str):
         return None
 
 
+def fmt_time_short(dt: datetime | None) -> str:
+    if not dt:
+        return "TBA"
+    return dt.strftime("%I:%M").lstrip("0")
+
+
+def strip_time_suffix(time_str: str) -> str:
+    if not time_str:
+        return "TBA"
+    cleaned = str(time_str).upper()
+    for token in (" PM", " AM", " CST", " CDT", " EST", " EDT", " PST", " PDT", "PM", "AM"):
+        cleaned = cleaned.replace(token, "")
+    return cleaned.strip()
+
+
 def split_fighter_name(fighter: dict) -> tuple[str, str]:
-    """Return (first_name, last_name) for stacked display."""
     if fighter.get("first") or fighter.get("last"):
         return str(fighter.get("first", "")).upper(), str(fighter.get("last", "")).upper()
     full = str(fighter.get("name", "TBA")).strip().upper()
@@ -65,16 +102,6 @@ def split_fighter_name(fighter: dict) -> tuple[str, str]:
     if len(parts) == 2:
         return parts[0], parts[1]
     return "", parts[0]
-
-
-def strip_time_suffix(time_str: str) -> str:
-    """Keep only HH:MM without AM/PM or timezone."""
-    if not time_str:
-        return "TBA"
-    cleaned = str(time_str).upper()
-    for token in (" PM", " AM", " CST", " CDT", " EST", " EDT", " PST", " PDT", "PM", "AM"):
-        cleaned = cleaned.replace(token, "")
-    return cleaned.strip()
 
 
 def get_countdown_label(ev: dict, today: date) -> tuple[str, bool, bool]:
@@ -95,7 +122,6 @@ def get_countdown_label(ev: dict, today: date) -> tuple[str, bool, bool]:
 
 
 def format_event_center_top(ev: dict) -> tuple[str, str]:
-    """Return top two lines for the center stack: ('UFC', '324') or ('UFC', 'FIGHT NIGHT')."""
     if ev.get("event_sub"):
         return "UFC", str(ev["event_sub"]).upper()
     raw = str(ev.get("event", "UFC")).upper().strip()
@@ -105,30 +131,341 @@ def format_event_center_top(ev: dict) -> tuple[str, str]:
 
 
 # ---------------------------------------------------------
-# 2. DATA LOADER (LIVE JSON OR STRUCTURED DEMO)
+# 2. LIVE UFC API FETCHER (CACHED FOR 6 HOURS)
 # ---------------------------------------------------------
-def load_board_data(today: date):
-    data_path = Path("data/ufc_upcoming.json")
-    if data_path.exists():
-        try:
-            payload = json.loads(data_path.read_text(encoding="utf-8"))
-            if isinstance(payload, dict) and payload.get("upcoming"):
-                return (
-                    payload["upcoming"][:5],
-                    payload.get("last_event"),
-                    payload.get("ticker", []),
-                    payload.get("last_synced", "AUTO"),
-                    True,
-                )
-        except Exception:
-            pass
+def parse_espn_fighter(comp_entry: dict) -> dict:
+    ath = comp_entry.get("athlete") or {}
+    full_name = str(
+        ath.get("fullName")
+        or ath.get("displayName")
+        or ath.get("shortName")
+        or "TBA"
+    ).strip()
+    parts = full_name.split(" ", 1)
+    first_name = parts[0].upper() if len(parts) == 2 else ""
+    last_name = parts[1].upper() if len(parts) == 2 else parts[0].upper()
 
+    rank_val = (comp_entry.get("curatedRank") or {}).get("current")
+    rank_str = f"#{rank_val}" if isinstance(rank_val, int) and 1 <= rank_val <= 15 else ""
+
+    record_str = ""
+    records = comp_entry.get("records") or []
+    if records and isinstance(records, list):
+        record_str = str(records[0].get("summary", "")).strip()
+
+    headshot = ath.get("headshot")
+    img_url = ""
+    if isinstance(headshot, dict):
+        img_url = str(headshot.get("href", "")).strip()
+    elif isinstance(headshot, str):
+        img_url = headshot.strip()
+    if not img_url and ath.get("id"):
+        img_url = f"https://a.espncdn.com/i/headshots/mma/players/full/{ath['id']}.png"
+
+    return {
+        "first": first_name,
+        "last": last_name,
+        "full": full_name.upper(),
+        "rank": rank_str,
+        "record": record_str,
+        "img": img_url,
+        "winner": bool(comp_entry.get("winner", False)),
+    }
+
+
+def classify_segment(comp: dict) -> str:
+    seg = comp.get("cardSegment") or {}
+    label = f"{seg.get('name', '')} {seg.get('description', '')}".lower()
+    if "early" in label:
+        return "EARLY"
+    if "prelim" in label:
+        return "PRELIMS"
+    return "MAIN"
+
+
+def is_title_bout(comp: dict) -> bool:
+    for note in comp.get("notes") or []:
+        text = f"{note.get('headline', '')} {note.get('text', '')}".lower()
+        if "title" in text or "championship" in text or "belt" in text:
+            return True
+    desc = str((comp.get("status") or {}).get("type", {}).get("description", "")).lower()
+    return "title" in desc
+
+
+def extract_finish_info(comp: dict) -> tuple[str, str]:
+    status = comp.get("status") or {}
+    st_type = status.get("type") or {}
+    period = status.get("period")
+    clock = status.get("displayClock") or ""
+    detail_text = ""
+
+    details = comp.get("details") or []
+    if details and isinstance(details, list):
+        d_type = details[0].get("type") or {}
+        detail_text = str(d_type.get("text") or d_type.get("shortText") or "").upper()
+
+    if not detail_text:
+        detail_text = str(st_type.get("shortDetail") or st_type.get("description") or "FINAL").upper()
+
+    method = "DEC"
+    if "TKO" in detail_text:
+        method = "TKO"
+    elif "KO" in detail_text:
+        method = "KO"
+    elif "SUB" in detail_text:
+        method = "SUB"
+    elif "SPLIT" in detail_text or "SD" in detail_text:
+        method = "SD"
+    elif "UNAN" in detail_text or "UD" in detail_text:
+        method = "UD"
+    elif "MAJ" in detail_text or "MD" in detail_text:
+        method = "MD"
+    elif "DQ" in detail_text:
+        method = "DQ"
+    elif "NC" in detail_text or "NO CONTEST" in detail_text:
+        method = "NC"
+    elif "DRAW" in detail_text:
+        method = "DRAW"
+
+    time_part = f"R{period} {clock}".strip() if period else clock
+    return method, time_part
+
+
+@st.cache_data(ttl=21600, show_spinner=False)
+def fetch_live_ufc_schedule(today_iso: str):
+    """Fetch upcoming and recent UFC cards from ESPN's public scoreboard feed."""
+    today_dt = date.fromisoformat(today_iso)
+    start_str = (today_dt - timedelta(days=3)).strftime("%Y%m%d")
+    end_str = (today_dt + timedelta(days=150)).strftime("%Y%m%d")
+
+    try:
+        resp = requests.get(
+            ESPN_UFC_URL,
+            params={"dates": f"{start_str}-{end_str}", "limit": 50},
+            headers={"User-Agent": "Mozilla/5.0"},
+            timeout=10,
+        )
+        resp.raise_for_status()
+        raw_events = resp.json().get("events") or []
+    except Exception as exc:
+        return None, None, f"API fetch failed: {exc}"
+
+    upcoming_list = []
+    completed_list = []
+
+    for ev in raw_events:
+        raw_name = str(ev.get("name") or ev.get("shortName") or "UFC").strip()
+        num_match = re.search(r"\bUFC\s+(\d+)\b", raw_name, re.IGNORECASE)
+        if num_match:
+            ev_num = num_match.group(1)
+            event_title = f"UFC {ev_num}"
+            event_sub = ev_num
+            short_name = f"UFC {ev_num}"
+            is_ppv = True
+        else:
+            event_title = "UFC FIGHT NIGHT"
+            event_sub = "FIGHT NIGHT"
+            short_name = "UFC FN"
+            is_ppv = False
+
+        # Venue & city
+        venue_name = ""
+        city_name = ""
+        venues = ev.get("venues") or []
+        if venues and isinstance(venues, list):
+            v0 = venues[0] or {}
+            venue_name = str(v0.get("fullName") or "").upper()
+            city_name = str((v0.get("address") or {}).get("city") or "").upper()
+
+        # Parse all bouts
+        comps = ev.get("competitions") or []
+        parsed_bouts = []
+        seg_times: dict[str, list[datetime]] = {"MAIN": [], "PRELIMS": [], "EARLY": []}
+
+        for idx, comp in enumerate(comps):
+            if not venue_name and comp.get("venue"):
+                cv = comp["venue"]
+                venue_name = str(cv.get("fullName") or "").upper()
+                city_name = str((cv.get("address") or {}).get("city") or "").upper()
+
+            competitors = sorted(
+                comp.get("competitors") or [],
+                key=lambda x: x.get("order", 99),
+            )
+            if len(competitors) < 2:
+                continue
+
+            fa = parse_espn_fighter(competitors[0])
+            fb = parse_espn_fighter(competitors[1])
+            seg = classify_segment(comp)
+            comp_dt = parse_iso_dt_local(comp.get("date", ""))
+            if comp_dt:
+                seg_times[seg].append(comp_dt)
+
+            wt_raw = str(
+                (comp.get("type") or {}).get("abbreviation")
+                or (comp.get("type") or {}).get("text")
+                or ""
+            ).upper()
+            wt_clean = wt_raw.replace(" BOUT", "").strip()
+            title_flag = is_title_bout(comp)
+            periods = (comp.get("format") or {}).get("regulation", {}).get("periods")
+            rds_str = f"{periods} RDS" if periods else ("5 RDS" if title_flag else "3 RDS")
+            method, fin_detail = extract_finish_info(comp)
+
+            parsed_bouts.append(
+                {
+                    "idx": idx,
+                    "match_num": comp.get("matchNumber", idx),
+                    "seg": seg,
+                    "dt": comp_dt,
+                    "wt": wt_clean,
+                    "title": title_flag,
+                    "rds": rds_str,
+                    "a": fa,
+                    "b": fb,
+                    "method": method,
+                    "fin_detail": fin_detail,
+                }
+            )
+
+        # Pick Main Event reliably (match title names first, else last bout on MAIN/card)
+        main_event_bout = None
+        name_upper = raw_name.upper()
+        for b in reversed(parsed_bouts):
+            if (
+                b["a"]["last"]
+                and b["b"]["last"]
+                and b["a"]["last"] in name_upper
+                and b["b"]["last"] in name_upper
+            ):
+                main_event_bout = b
+                break
+        if not main_event_bout and parsed_bouts:
+            main_candidates = [b for b in parsed_bouts if b["seg"] == "MAIN"]
+            main_event_bout = main_candidates[-1] if main_candidates else parsed_bouts[-1]
+
+        # Event local date/time (prefer Main Card start time so late UTC times stay on Saturday CST)
+        ev_dt = parse_iso_dt_local(ev.get("date", ""))
+        main_start_dt = min(seg_times["MAIN"]) if seg_times["MAIN"] else (
+            main_event_bout["dt"] if main_event_bout and main_event_bout["dt"] else ev_dt
+        )
+        prelim_start_dt = min(seg_times["PRELIMS"]) if seg_times["PRELIMS"] else None
+        early_start_dt = min(seg_times["EARLY"]) if seg_times["EARLY"] else None
+
+        anchor_dt = main_start_dt or ev_dt
+        if not anchor_dt:
+            continue
+        ev_date = anchor_dt.date()
+
+        # Group card segments (top fights first)
+        card_groups: dict[str, list[dict]] = {"MAIN": [], "PRELIMS": [], "EARLY": []}
+        for seg_key in ("MAIN", "PRELIMS", "EARLY"):
+            seg_bouts = [b for b in parsed_bouts if b["seg"] == seg_key]
+            # ESPN lists fights chronologically (early -> main), so reverse so top fights sit at top
+            seg_bouts = list(reversed(seg_bouts))
+            for pos, b in enumerate(seg_bouts):
+                if seg_key == "MAIN" and main_event_bout and b["idx"] == main_event_bout["idx"]:
+                    continue
+                if seg_key == "MAIN":
+                    slot_lbl = "CO-MAIN" if pos == 1 else "MAIN CARD"
+                elif seg_key == "PRELIMS":
+                    slot_lbl = "FEATURED" if pos == 0 else "PRELIM"
+                else:
+                    slot_lbl = "EARLY PRELIM"
+                card_groups[seg_key].append(
+                    {
+                        "slot": slot_lbl,
+                        "rds": b["rds"],
+                        "wt": b["wt"],
+                        "title": b["title"],
+                        "a": b["a"],
+                        "b": b["b"],
+                    }
+                )
+
+        ev_state = str((ev.get("status") or {}).get("type", {}).get("state", "pre")).lower()
+        if ev_state == "in":
+            status_lbl = "LIVE"
+        elif ev_state == "post":
+            status_lbl = "COMPLETED"
+        else:
+            status_lbl = "UPCOMING"
+
+        hero_a = (
+            main_event_bout["a"]
+            if main_event_bout
+            else {"first": "", "last": "TBA", "rank": "", "record": "", "img": ""}
+        )
+        hero_b = (
+            main_event_bout["b"]
+            if main_event_bout
+            else {"first": "", "last": "TBA", "rank": "", "record": "", "img": ""}
+        )
+
+        # Build event payload
+        ev_obj = {
+            "id": str(ev.get("id", f"ufc-{ev_date.isoformat()}")),
+            "event": event_title,
+            "event_sub": event_sub,
+            "short_name": short_name,
+            "is_ppv": is_ppv,
+            "is_title": bool(main_event_bout["title"]) if main_event_bout else False,
+            "weight_class": main_event_bout["wt"] if main_event_bout else "",
+            "status": status_lbl,
+            "iso_date": ev_date.isoformat(),
+            "weekday": ev_date.strftime("%a").upper(),
+            "month": ev_date.strftime("%b").upper(),
+            "day": ev_date.strftime("%d"),
+            "date": f"{ev_date.strftime('%b').upper()} {ev_date.strftime('%d')}",
+            "main_card_time": fmt_time_short(main_start_dt),
+            "prelim_time": fmt_time_short(prelim_start_dt),
+            "early_prelim_time": fmt_time_short(early_start_dt),
+            "venue": venue_name or "VENUE TBA",
+            "city": city_name,
+            "fighter_a": hero_a,
+            "fighter_b": hero_b,
+            "card": card_groups,
+        }
+
+        if status_lbl == "COMPLETED":
+            # Build spoiler-free Last Event results list (Main Card results, top down)
+            main_results = []
+            for b in reversed([x for x in parsed_bouts if x["seg"] == "MAIN"] or parsed_bouts[-5:]):
+                if b["a"]["winner"]:
+                    winner, loser = b["a"]["full"], b["b"]["full"]
+                elif b["b"]["winner"]:
+                    winner, loser = b["b"]["full"], b["a"]["full"]
+                else:
+                    winner, loser = b["a"]["full"], b["b"]["full"]
+                main_results.append(
+                    {
+                        "winner": winner,
+                        "loser": loser,
+                        "method": b["method"],
+                        "detail": b["fin_detail"],
+                        "wt": b["wt"][:10],
+                        "main": bool(main_event_bout and b["idx"] == main_event_bout["idx"]),
+                    }
+                )
+            ev_obj["results"] = main_results[:6]
+            completed_list.append(ev_obj)
+        else:
+            upcoming_list.append(ev_obj)
+
+    upcoming_list.sort(key=lambda x: x["iso_date"])
+    completed_list.sort(key=lambda x: x["iso_date"], reverse=True)
+
+    last_ev = completed_list[0] if completed_list else None
+    return upcoming_list[:5], last_ev, None
+
+
+def load_demo_data(today: date):
     d1 = today + timedelta(days=9)
     d2 = today + timedelta(days=23)
     d3 = today + timedelta(days=37)
     d4 = today + timedelta(days=44)
     d5 = today + timedelta(days=58)
-    d_last = today - timedelta(days=1)
 
     def fmt_parts(d: date):
         return {
@@ -141,7 +478,7 @@ def load_board_data(today: date):
 
     upcoming = [
         {
-            "id": "ufc-324",
+            "id": "demo-324",
             "event": "UFC 324",
             "event_sub": "324",
             "short_name": "UFC 324",
@@ -157,96 +494,17 @@ def load_board_data(today: date):
             "city": "LAS VEGAS",
             "fighter_a": {"first": "ALEXANDER", "last": "MERCER", "rank": "#1", "record": "26-2", "img": ""},
             "fighter_b": {"first": "MATEUS", "last": "SILVA", "rank": "#2", "record": "19-1", "img": ""},
-            "card": {
-                "MAIN": [
-                    {
-                        "slot": "CO-MAIN",
-                        "rds": "3 RDS",
-                        "wt": "WELTERWEIGHT",
-                        "title": False,
-                        "a": {"first": "MARCUS", "last": "VANCE", "rank": "#3", "record": "18-2", "img": ""},
-                        "b": {"first": "DARIUS", "last": "COLE", "rank": "#5", "record": "21-4", "img": ""},
-                    },
-                    {
-                        "slot": "MAIN CARD",
-                        "rds": "3 RDS",
-                        "wt": "FEATHERWEIGHT",
-                        "title": False,
-                        "a": {"first": "LUCAS", "last": "REYES", "rank": "#6", "record": "16-1", "img": ""},
-                        "b": {"first": "DEVON", "last": "BROOKS", "rank": "#8", "record": "19-5", "img": ""},
-                    },
-                    {
-                        "slot": "MAIN CARD",
-                        "rds": "3 RDS",
-                        "wt": "MIDDLEWEIGHT",
-                        "title": False,
-                        "a": {"first": "ROMAN", "last": "VOLK", "rank": "#9", "record": "14-2", "img": ""},
-                        "b": {"first": "JORDAN", "last": "PRICE", "rank": "#11", "record": "17-4", "img": ""},
-                    },
-                    {
-                        "slot": "MAIN CARD",
-                        "rds": "3 RDS",
-                        "wt": "BANTAMWEIGHT",
-                        "title": False,
-                        "a": {"first": "NATHAN", "last": "CRUZ", "rank": "#12", "record": "13-1", "img": ""},
-                        "b": {"first": "ELI", "last": "NAVARRO", "rank": "NR", "record": "12-2", "img": ""},
-                    },
-                ],
-                "PRELIMS": [
-                    {
-                        "slot": "FEATURED",
-                        "rds": "3 RDS",
-                        "wt": "LIGHTWEIGHT",
-                        "title": False,
-                        "a": {"first": "GRANT", "last": "HOLLOWAY", "rank": "#14", "record": "16-4", "img": ""},
-                        "b": {"first": "CARLOS", "last": "MENDEZ", "rank": "NR", "record": "11-2", "img": ""},
-                    },
-                    {
-                        "slot": "PRELIM",
-                        "rds": "3 RDS",
-                        "wt": "FLYWEIGHT",
-                        "title": False,
-                        "a": {"first": "KENJI", "last": "SATO", "rank": "NR", "record": "10-1", "img": ""},
-                        "b": {"first": "TYLER", "last": "GRANT", "rank": "NR", "record": "12-3", "img": ""},
-                    },
-                    {
-                        "slot": "PRELIM",
-                        "rds": "3 RDS",
-                        "wt": "LIGHT HEAVY",
-                        "title": False,
-                        "a": {"first": "VIKTOR", "last": "NOVAK", "rank": "NR", "record": "9-0", "img": ""},
-                        "b": {"first": "DANTE", "last": "MORALES", "rank": "NR", "record": "14-4", "img": ""},
-                    },
-                ],
-                "EARLY": [
-                    {
-                        "slot": "EARLY PRELIM",
-                        "rds": "3 RDS",
-                        "wt": "WELTERWEIGHT",
-                        "title": False,
-                        "a": {"first": "OWEN", "last": "REID", "rank": "NR", "record": "8-1", "img": ""},
-                        "b": {"first": "SAMIR", "last": "HASSAN", "rank": "NR", "record": "7-1", "img": ""},
-                    },
-                    {
-                        "slot": "EARLY PRELIM",
-                        "rds": "3 RDS",
-                        "wt": "BANTAMWEIGHT",
-                        "title": False,
-                        "a": {"first": "DIEGO", "last": "ORTIZ", "rank": "NR", "record": "6-0", "img": ""},
-                        "b": {"first": "COLE", "last": "BENNETT", "rank": "NR", "record": "9-2", "img": ""},
-                    },
-                ],
-            },
+            "card": {"MAIN": [], "PRELIMS": [], "EARLY": []},
         },
         {
-            "id": "ufc-fn-vegas",
+            "id": "demo-fn-1",
             "event": "UFC FIGHT NIGHT",
             "event_sub": "FIGHT NIGHT",
             "short_name": "UFC FN",
             "is_ppv": False,
             "is_title": False,
             "weight_class": "WELTERWEIGHT",
-            "status": "SCHEDULED",
+            "status": "UPCOMING",
             **fmt_parts(d2),
             "main_card_time": "6:00",
             "prelim_time": "3:00",
@@ -257,14 +515,14 @@ def load_board_data(today: date):
             "fighter_b": {"first": "HECTOR", "last": "ALVAREZ", "rank": "#9", "record": "20-5", "img": ""},
         },
         {
-            "id": "ufc-325",
+            "id": "demo-325",
             "event": "UFC 325",
             "event_sub": "325",
             "short_name": "UFC 325",
             "is_ppv": True,
             "is_title": True,
             "weight_class": "MIDDLEWEIGHT",
-            "status": "SCHEDULED",
+            "status": "UPCOMING",
             **fmt_parts(d3),
             "main_card_time": "9:00",
             "prelim_time": "7:00",
@@ -275,14 +533,14 @@ def load_board_data(today: date):
             "fighter_b": {"first": "RAFAEL", "last": "COSTA", "rank": "#2", "record": "19-1", "img": ""},
         },
         {
-            "id": "ufc-fn-seattle",
+            "id": "demo-fn-2",
             "event": "UFC FIGHT NIGHT",
             "event_sub": "FIGHT NIGHT",
             "short_name": "UFC FN",
             "is_ppv": False,
             "is_title": False,
             "weight_class": "BANTAMWEIGHT",
-            "status": "SCHEDULED",
+            "status": "UPCOMING",
             **fmt_parts(d4),
             "main_card_time": "8:00",
             "prelim_time": "5:00",
@@ -293,14 +551,14 @@ def load_board_data(today: date):
             "fighter_b": {"first": "TOMAS", "last": "VERA", "rank": "#7", "record": "15-2", "img": ""},
         },
         {
-            "id": "ufc-326",
+            "id": "demo-326",
             "event": "UFC 326",
             "event_sub": "326",
             "short_name": "UFC 326",
             "is_ppv": True,
             "is_title": True,
             "weight_class": "FEATHERWEIGHT",
-            "status": "SCHEDULED",
+            "status": "UPCOMING",
             **fmt_parts(d5),
             "main_card_time": "9:00",
             "prelim_time": "7:00",
@@ -311,31 +569,24 @@ def load_board_data(today: date):
             "fighter_b": {"first": "ADRIAN", "last": "SANTOS", "rank": "#1", "record": "24-4", "img": ""},
         },
     ]
-
-    last_event = {
-        "id": "ufc-last",
-        "event": "UFC FIGHT NIGHT",
-        "short_name": "UFC TAMPA",
-        **fmt_parts(d_last),
-        "venue": "AMALIE ARENA",
-        "city": "TAMPA",
-        "results": [
-            {"winner": "MALIK FOSTER", "loser": "BRENDAN KANE", "method": "TKO", "detail": "R3 2:18", "wt": "170 LB", "main": True},
-            {"winner": "SERGIO DIAZ", "loser": "NOLAN PIERCE", "method": "SUB", "detail": "R2 4:05", "wt": "155 LB", "main": False},
-            {"winner": "CALEB ROSS", "loser": "EMIL KOVACS", "method": "UD", "detail": "R3 5:00", "wt": "145 LB", "main": False},
-            {"winner": "TREVOR HAYES", "loser": "FELIPE LIMA", "method": "KO", "detail": "R1 1:34", "wt": "185 LB", "main": False},
-        ],
-    }
-
-    return upcoming[:5], last_event, [], "DEMO", False
+    return upcoming, None
 
 
 # ---------------------------------------------------------
-# 3. LOAD DATA & COMPUTE STATE
+# 3. LOAD LIVE DATA (FALLBACK TO DEMO IF UNAVAILABLE)
 # ---------------------------------------------------------
 now_local = get_now_local()
 today = now_local.date()
-upcoming, last_event, custom_ticker, last_synced, is_live_feed = load_board_data(today)
+
+live_upcoming, live_last, api_error = fetch_live_ufc_schedule(today.isoformat())
+
+if live_upcoming:
+    upcoming = live_upcoming
+    last_event = live_last
+    is_live_feed = True
+else:
+    upcoming, last_event = load_demo_data(today)
+    is_live_feed = False
 
 hero = upcoming[0]
 future_slate = upcoming[1:5]
@@ -368,8 +619,9 @@ st.markdown(
             background-color: #080A0C;
         }
 
+        /* Clear Streamlit's top toolbar so the Hero bezel is never clipped */
         .block-container {
-            padding-top: 1.2rem !important;
+            padding-top: 3.8rem !important;
             padding-bottom: 1.5rem !important;
             max-width: 1020px !important;
         }
@@ -421,7 +673,7 @@ st.markdown(
         .screw.bl { bottom: 10px; left: 10px; }
         .screw.br { bottom: 10px; right: 10px; }
 
-        /* Top Bezel Strip (Holds Countdown & Pilot LED cleanly off the glass) */
+        /* Top Bezel Strip */
         .bezel-bar {
             display: flex;
             justify-content: space-between;
@@ -523,7 +775,6 @@ st.markdown(
             gap: 12px;
         }
 
-        /* Fighter Column (Silhouette Behind, Stacked Name Overlapping Lower Chest, Rank/Record Below) */
         .fighter-col {
             position: relative;
             display: flex;
@@ -542,10 +793,18 @@ st.markdown(
             transform: translateX(-50%);
             height: 126px;
             width: auto;
+            max-width: 165px;
+            object-fit: contain;
+            object-position: bottom center;
             pointer-events: none;
             z-index: 1;
             -webkit-mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.95) 55%, rgba(0, 0, 0, 0) 100%);
             mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.95) 55%, rgba(0, 0, 0, 0) 100%);
+        }
+
+        .fighter-portrait.live-photo {
+            filter: saturate(0.28) contrast(1.08) brightness(0.9) drop-shadow(0 0 8px rgba(0, 168, 181, 0.25));
+            opacity: 0.82;
         }
 
         .fighter-text {
@@ -606,7 +865,7 @@ st.markdown(
             color: var(--teal-dark);
         }
 
-        /* Center Event Stack Between Portraits */
+        /* Center Event Stack */
         .center-stack {
             display: flex;
             flex-direction: column;
@@ -744,6 +1003,8 @@ st.markdown(
         .time-row.is-active {
             background-color: rgba(0, 168, 181, 0.16);
             box-shadow: inset 2px 0 0 var(--teal-light);
+            color: var(--teal-light) !important;
+            opacity: 1 !important;
         }
 
         .time-label {
@@ -763,17 +1024,10 @@ st.markdown(
             text-align: right;
         }
 
-        /* Stepped 3-tier brightness matching the sketch */
         .time-row.tier-1 { color: var(--teal-main); }
         .time-row.tier-2 { color: var(--teal-dark); }
         .time-row.tier-3 { color: var(--teal-dark); opacity: 0.72; }
 
-        .time-row.is-active {
-            color: var(--teal-light) !important;
-            opacity: 1 !important;
-        }
-
-        /* Clean Solid Down/Up Triangles */
         .tri {
             width: 0;
             height: 0;
@@ -788,7 +1042,6 @@ st.markdown(
             transform: rotate(180deg);
         }
 
-        /* Exclusive Open/Close Label Toggle Rules */
         .close-main,
         .close-prelims,
         .close-early {
@@ -804,9 +1057,7 @@ st.markdown(
         #drawer-early:checked ~ .hero-surface .open-early { display: none; }
         #drawer-early:checked ~ .hero-surface .close-early { display: grid; }
 
-        /* -----------------------------------------------------
-           EXPANDED DROPDOWN PANELS (MATCHING HERO LAYOUT)
-           ----------------------------------------------------- */
+        /* Expanded Dropdown Panels */
         .drawer-panel {
             display: none;
             position: relative;
@@ -855,14 +1106,13 @@ st.markdown(
             border-bottom: none;
         }
 
-        /* Slightly tighter portrait height on dropdown rows while keeping exact 4-col alignment */
         .sub-bout-wrap .fighter-col {
             padding-top: 66px;
         }
 
         .sub-bout-wrap .fighter-portrait {
             height: 100px;
-            opacity: 0.85;
+            max-width: 135px;
         }
 
         .sub-bout-wrap .fighter-last {
@@ -897,7 +1147,7 @@ st.markdown(
             text-transform: uppercase;
         }
 
-        /* Recessed Ticker Strip at Bottom of Hero Chassis */
+        /* Recessed Ticker Strip */
         .ticker-rail {
             margin-top: 14px;
             position: relative;
@@ -951,7 +1201,7 @@ st.markdown(
             100% { transform: translateX(-50%); }
         }
 
-        /* Separate Lower Chassis: Future Slate (3-Shade Makita Teal) */
+        /* Separate Lower Chassis: Future Slate */
         .slate-row {
             position: relative;
             z-index: 3;
@@ -1123,7 +1373,7 @@ st.markdown(
 
         .result-row {
             display: grid;
-            grid-template-columns: 70px minmax(0, 1fr) auto;
+            grid-template-columns: 82px minmax(0, 1fr) auto;
             align-items: center;
             gap: 14px;
             padding: 9px 4px;
@@ -1135,9 +1385,12 @@ st.markdown(
         }
 
         .result-wt {
-            font-size: 0.68rem;
+            font-size: 0.66rem;
             font-weight: 700;
             color: var(--teal-dark);
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
         }
 
         .result-names {
@@ -1203,21 +1456,32 @@ st.markdown(
 # ---------------------------------------------------------
 def render_fighter_col(fighter: dict, flip_silhouette: bool = False) -> str:
     first, last = split_fighter_name(fighter)
-    img_src = fighter.get("img") or (SILHOUETTE_RIGHT if flip_silhouette else SILHOUETTE_LEFT)
+    fallback_uri = SILHOUETTE_RIGHT if flip_silhouette else SILHOUETTE_LEFT
+    raw_img = str(fighter.get("img") or "").strip()
+
+    if raw_img:
+        img_cls = "fighter-portrait live-photo"
+        img_tag = (
+            f'<img class="{img_cls}" src="{esc(raw_img)}" alt="" '
+            f'onerror="this.onerror=null;this.className=\'fighter-portrait\';this.src=\'{fallback_uri}\';" />'
+        )
+    else:
+        img_tag = f'<img class="fighter-portrait" src="{fallback_uri}" alt="" />'
+
     rank = fighter.get("rank", "")
     rec = fighter.get("record", "")
 
-    first_html = f'<div class="fighter-first">{first}</div>' if first else ""
-    rank_html = f'<span class="fighter-rank">{rank}</span>' if rank else ""
-    rec_html = f'<span class="fighter-rec">{rec}</span>' if rec else ""
+    first_html = f'<div class="fighter-first">{esc(first)}</div>' if first else ""
+    rank_html = f'<span class="fighter-rank">{esc(rank)}</span>' if rank else ""
+    rec_html = f'<span class="fighter-rec">{esc(rec)}</span>' if rec else ""
     meta_html = f'<div class="fighter-meta">{rank_html}{rec_html}</div>' if (rank or rec) else ""
 
     return f"""
     <div class="fighter-col">
-        <img class="fighter-portrait" src="{img_src}" alt="" />
+        {img_tag}
         <div class="fighter-text">
             {first_html}
-            <div class="fighter-last">{last}</div>
+            <div class="fighter-last">{esc(last)}</div>
             {meta_html}
         </div>
     </div>
@@ -1227,12 +1491,12 @@ def render_fighter_col(fighter: dict, flip_silhouette: bool = False) -> str:
 def render_dropdown_bouts(bouts: list, section_title: str, start_time: str) -> str:
     header = f"""
     <div class="drawer-bar">
-        <span>{section_title} &middot; {start_time}</span>
+        <span>{esc(section_title)} &middot; {esc(start_time)}</span>
         <label for="drawer-none" class="drawer-close-btn">CLOSE &times;</label>
     </div>
     """
     if not bouts:
-        return header + f'<div class="empty-drawer">{section_title} BOUTS TO BE ANNOUNCED</div>'
+        return header + f'<div class="empty-drawer">{esc(section_title)} BOUTS TO BE ANNOUNCED</div>'
 
     rows = []
     for b in bouts:
@@ -1246,14 +1510,14 @@ def render_dropdown_bouts(bouts: list, section_title: str, start_time: str) -> s
                     {fa_html}
                     <div class="center-stack">
                         <div class="center-div">
-                            <div class="div-wt">{b.get("wt", "")}</div>
+                            <div class="div-wt">{esc(b.get("wt", ""))}</div>
                             {title_line}
                         </div>
                     </div>
                     {fb_html}
                     <div class="schedule-col">
-                        <div class="sub-slot-label">{b.get("slot", section_title)}</div>
-                        <div class="sub-rds-label">{b.get("rds", "3 RDS")}</div>
+                        <div class="sub-slot-label">{esc(b.get("slot", section_title))}</div>
+                        <div class="sub-rds-label">{esc(b.get("rds", "3 RDS"))}</div>
                     </div>
                 </div>
             </div>
@@ -1262,28 +1526,21 @@ def render_dropdown_bouts(bouts: list, section_title: str, start_time: str) -> s
     return header + "".join(rows)
 
 
-def build_ticker_html(events_list: list, custom_items: list) -> str:
+def build_ticker_html(events_list: list) -> str:
     chunks = []
-    if custom_items:
-        for item in custom_items:
-            chunks.append(
-                f'<span class="ticker-chunk"><strong>{item.get("tag", "UFC")}</strong>'
-                f'<span class="ticker-div">/</span><span class="ticker-mid">{item.get("text", "")}</span></span>'
-            )
-    else:
-        for ev in events_list:
-            _, last_a = split_fighter_name(ev["fighter_a"])
-            _, last_b = split_fighter_name(ev["fighter_b"])
-            t_main = strip_time_suffix(ev.get("main_card_time", ""))
-            chunks.append(
-                f'<span class="ticker-chunk">'
-                f'<strong>{ev["short_name"]}</strong>'
-                f'<span class="ticker-div">/</span>'
-                f'<span class="ticker-mid">{last_a} &bull; {last_b}</span>'
-                f'<span class="ticker-div">/</span>'
-                f'{ev["month"]} {ev["day"]} &middot; {t_main}'
-                f'</span>'
-            )
+    for ev in events_list:
+        _, last_a = split_fighter_name(ev["fighter_a"])
+        _, last_b = split_fighter_name(ev["fighter_b"])
+        t_main = strip_time_suffix(ev.get("main_card_time", ""))
+        chunks.append(
+            f'<span class="ticker-chunk">'
+            f'<strong>{esc(ev["short_name"])}</strong>'
+            f'<span class="ticker-div">/</span>'
+            f'<span class="ticker-mid">{esc(last_a)} &bull; {esc(last_b)}</span>'
+            f'<span class="ticker-div">/</span>'
+            f'{esc(ev["month"])} {esc(ev["day"])} &middot; {esc(t_main)}'
+            f'</span>'
+        )
     return "".join(chunks) * 2
 
 
@@ -1296,7 +1553,6 @@ main_t = strip_time_suffix(hero.get("main_card_time", "TBA"))
 prelim_t = strip_time_suffix(hero.get("prelim_time", "TBA"))
 early_t = strip_time_suffix(hero.get("early_prelim_time", "TBA"))
 
-# Swap Date and Main Card Time automatically on Fight Day
 if is_live_now:
     big_readout_cls = "hero-big-readout live-now"
     big_readout_text = "LIVE"
@@ -1320,30 +1576,32 @@ panel_main_html = render_dropdown_bouts(hero_card.get("MAIN", []), "MAIN CARD", 
 panel_prelims_html = render_dropdown_bouts(hero_card.get("PRELIMS", []), "PRELIMS", prelim_t)
 panel_early_html = render_dropdown_bouts(hero_card.get("EARLY", []), "EARLY PRELIMS", early_t)
 
-ticker_html = build_ticker_html(upcoming, custom_ticker)
+ticker_html = build_ticker_html(upcoming)
 
-# Separate Lower Chassis: Future Bouts Slate
+# Separate Lower Chassis: Future Slate
 slate_rows = []
 for ev in future_slate:
     _, la = split_fighter_name(ev["fighter_a"])
     _, lb = split_fighter_name(ev["fighter_b"])
     row_cls = "slate-row ppv-row" if ev.get("is_ppv") else "slate-row"
     t_str = strip_time_suffix(ev.get("main_card_time", ""))
-    loc_str = f'{ev.get("venue", "")} &middot; {ev.get("city", "")}'.strip(" ·")
+    venue_parts = [p for p in (ev.get("venue", ""), ev.get("city", "")) if p]
+    loc_str = " &middot; ".join(esc(p) for p in venue_parts)
     title_flag = " &middot; TITLE" if ev.get("is_title") else ""
+    loc_suffix = f" &middot; {loc_str}" if loc_str else ""
     slate_rows.append(
         f"""
         <div class="{row_cls}">
             <div class="date-tile">
-                <div class="date-mo">{ev["month"]}</div>
-                <div class="date-num">{ev["day"]}</div>
+                <div class="date-mo">{esc(ev["month"])}</div>
+                <div class="date-num">{esc(ev["day"])}</div>
             </div>
             <div class="slate-center">
-                <div class="slate-matchup">{la}<span class="slate-sep">&bull;</span>{lb}</div>
-                <div class="slate-sub"><strong>{ev["event"]}</strong>{title_flag} &middot; {loc_str}</div>
+                <div class="slate-matchup">{esc(la)}<span class="slate-sep">&bull;</span>{esc(lb)}</div>
+                <div class="slate-sub"><strong>{esc(ev["event"])}</strong>{title_flag}{loc_suffix}</div>
             </div>
             <div class="slate-time-col">
-                <div class="slate-time">{t_str}</div>
+                <div class="slate-time">{esc(t_str)}</div>
                 <div class="slate-wk">MAIN</div>
             </div>
         </div>
@@ -1358,15 +1616,15 @@ if show_last_event and last_event:
         res_rows.append(
             f"""
             <div class="result-row">
-                <div class="result-wt">{res.get("wt", "")}</div>
+                <div class="result-wt">{esc(res.get("wt", ""))}</div>
                 <div class="result-names">
-                    <span class="res-win">{res["winner"]}</span>
+                    <span class="res-win">{esc(res["winner"])}</span>
                     <span class="res-def">DEF.</span>
-                    <span class="res-lose">{res["loser"]}</span>
+                    <span class="res-lose">{esc(res["loser"])}</span>
                 </div>
                 <div class="result-finish">
-                    <div>{res.get("method", "FIN")}</div>
-                    <div class="result-detail">{res.get("detail", "")}</div>
+                    <div>{esc(res.get("method", "FIN"))}</div>
+                    <div class="result-detail">{esc(res.get("detail", ""))}</div>
                 </div>
             </div>
             """
@@ -1374,7 +1632,7 @@ if show_last_event and last_event:
     last_event_html = f"""
     <details class="last-drawer">
         <summary class="last-summary">
-            <span><span class="last-tag">LAST EVENT</span>{last_event["event"]} &middot; {last_event["month"]} {last_event["day"]}</span>
+            <span><span class="last-tag">LAST EVENT</span>{esc(last_event["event"])} &middot; {esc(last_event["month"])} {esc(last_event["day"])}</span>
             <span>RESULTS &#9662;</span>
         </summary>
         <div class="last-body">
@@ -1384,6 +1642,8 @@ if show_last_event and last_event:
     """
 
 # Full Page Assembly
+venue_city_html = f"<strong>{esc(hero.get('city', ''))}</strong>" if hero.get("city") else ""
+
 full_html = f"""
 <div class="board-stage">
     <div class="{chassis_cls}">
@@ -1393,10 +1653,10 @@ full_html = f"""
         <span class="screw br"></span>
 
         <div class="bezel-bar">
-            <div class="{bezel_cd_cls}">{countdown_text}</div>
+            <div class="{bezel_cd_cls}">{esc(countdown_text)}</div>
             <div class="pilot-group">
                 <span class="{pilot_cls}"></span>
-                <span>{pilot_label}</span>
+                <span>{esc(pilot_label)}</span>
             </div>
         </div>
 
@@ -1412,15 +1672,15 @@ full_html = f"""
 
                     <div class="center-stack">
                         <div class="center-brand">
-                            <div class="brand-ufc">{brand_top}</div>
-                            <div class="{brand_sub_cls}">{brand_sub}</div>
+                            <div class="brand-ufc">{esc(brand_top)}</div>
+                            <div class="{brand_sub_cls}">{esc(brand_sub)}</div>
                         </div>
                         <div class="center-venue">
-                            {hero.get("venue", "")}
-                            <strong>{hero.get("city", "")}</strong>
+                            {esc(hero.get("venue", ""))}
+                            {venue_city_html}
                         </div>
                         <div class="center-div">
-                            <div class="div-wt">{hero.get("weight_class", "")}</div>
+                            <div class="div-wt">{esc(hero.get("weight_class", ""))}</div>
                             {hero_title_line}
                         </div>
                     </div>
@@ -1428,38 +1688,38 @@ full_html = f"""
                     {render_fighter_col(hero["fighter_b"], flip_silhouette=True)}
 
                     <div class="schedule-col">
-                        <div class="{big_readout_cls}">{big_readout_text}</div>
+                        <div class="{big_readout_cls}">{esc(big_readout_text)}</div>
                         <div class="time-list">
                             <label for="drawer-main" class="time-row tier-1 open-main">
                                 <span class="time-label">MAIN</span>
-                                <span class="time-val">{main_row_time}</span>
+                                <span class="time-val">{esc(main_row_time)}</span>
                                 <span class="tri"></span>
                             </label>
                             <label for="drawer-none" class="time-row tier-1 is-active close-main">
                                 <span class="time-label">MAIN</span>
-                                <span class="time-val">{main_row_time}</span>
+                                <span class="time-val">{esc(main_row_time)}</span>
                                 <span class="tri"></span>
                             </label>
 
                             <label for="drawer-prelims" class="time-row tier-2 open-prelims">
                                 <span class="time-label">PRELIMS</span>
-                                <span class="time-val">{prelim_t}</span>
+                                <span class="time-val">{esc(prelim_t)}</span>
                                 <span class="tri"></span>
                             </label>
                             <label for="drawer-none" class="time-row tier-2 is-active close-prelims">
                                 <span class="time-label">PRELIMS</span>
-                                <span class="time-val">{prelim_t}</span>
+                                <span class="time-val">{esc(prelim_t)}</span>
                                 <span class="tri"></span>
                             </label>
 
                             <label for="drawer-early" class="time-row tier-3 open-early">
                                 <span class="time-label">EARLY</span>
-                                <span class="time-val">{early_t}</span>
+                                <span class="time-val">{esc(early_t)}</span>
                                 <span class="tri"></span>
                             </label>
                             <label for="drawer-none" class="time-row tier-3 is-active close-early">
                                 <span class="time-label">EARLY</span>
-                                <span class="time-val">{early_t}</span>
+                                <span class="time-val">{esc(early_t)}</span>
                                 <span class="tri"></span>
                             </label>
                         </div>
@@ -1504,3 +1764,6 @@ full_html = f"""
 """
 
 st.markdown(clean_html(full_html), unsafe_allow_html=True)
+
+if api_error:
+    st.caption(f"Live feed unavailable ({api_error}). Displaying demo schedule.")
