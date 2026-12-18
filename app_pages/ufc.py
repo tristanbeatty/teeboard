@@ -10,7 +10,7 @@ import streamlit as st
 # 1. HELPERS & PORTRAIT GENERATOR
 # ---------------------------------------------------------
 def clean_html(html: str) -> str:
-    """Strip leading indentation so Markdown never renders HTML as a code block."""
+    """Strip leading indentation and blank lines so Markdown renders raw HTML cleanly."""
     return "\n".join(line.strip() for line in html.splitlines() if line.strip())
 
 
@@ -22,7 +22,7 @@ def get_now_local() -> datetime:
 
 
 def make_silhouette_uri(flip: bool = False) -> str:
-    """Generate a studio-lit fighter silhouette until live headshot URLs are connected."""
+    """Generate a subtle studio-lit fighter silhouette until live headshot URLs are connected."""
     transform = ' transform="translate(220,0) scale(-1,1)"' if flip else ""
     svg = (
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 220">'
@@ -30,7 +30,7 @@ def make_silhouette_uri(flip: bool = False) -> str:
         '<radialGradient id="rim" cx="42%" cy="24%" r="65%">'
         '<stop offset="0%" stop-color="#8FA3B0" stop-opacity="0.95"/>'
         '<stop offset="55%" stop-color="#35404B" stop-opacity="0.72"/>'
-        '<stop offset="100%" stop-color="#11161C" stop-opacity="0.1"/>'
+        '<stop offset="100%" stop-color="#11161C" stop-opacity="0.08"/>'
         "</radialGradient>"
         "</defs>"
         f'<g{transform} fill="url(#rim)">'
@@ -114,7 +114,7 @@ def load_board_data(today: date):
             "is_ppv": True,
             "is_title": True,
             "weight_class": "LIGHTWEIGHT",
-            "status": "UPCOMING",  # Change to "LIVE" to preview fight-night Live state
+            "status": "UPCOMING",
             **fmt_parts(d1),
             "main_card_time": "9:00 PM",
             "prelim_time": "7:00 PM",
@@ -160,22 +160,6 @@ def load_board_data(today: date):
             "location": "APEX · LAS VEGAS",
             "fighter_a": {"name": "FIGHTER K", "rank": "#6", "record": "17-2", "img": ""},
             "fighter_b": {"name": "FIGHTER L", "rank": "#9", "record": "20-5", "img": ""},
-            "card": {
-                "MAIN CARD": [
-                    {"a": "FIGHTER K", "a_meta": "#6 · 17-2", "b": "FIGHTER L", "b_meta": "#9 · 20-5", "wt": "170 LB", "title": False, "rds": "5 RDS"},
-                    {"a": "FIGHTER M", "a_meta": "#10 · 14-3", "b": "FIGHTER N", "b_meta": "#12 · 15-4", "wt": "155 LB", "title": False, "rds": "3 RDS"},
-                    {"a": "FIGHTER O", "a_meta": "NR · 11-1", "b": "FIGHTER P", "b_meta": "NR · 13-2", "wt": "185 LB", "title": False, "rds": "3 RDS"},
-                    {"a": "FIGHTER Q", "a_meta": "#13 · 16-4", "b": "FIGHTER R", "b_meta": "NR · 12-3", "wt": "135 LB", "title": False, "rds": "3 RDS"},
-                ],
-                "PRELIMS": [
-                    {"a": "FN PRELIM A", "a_meta": "NR · 10-2", "b": "FN PRELIM B", "b_meta": "NR · 12-4", "wt": "145 LB", "title": False, "rds": "3 RDS"},
-                    {"a": "FN PRELIM C", "a_meta": "NR · 9-1", "b": "FN PRELIM D", "b_meta": "NR · 8-2", "wt": "135 LB", "title": False, "rds": "3 RDS"},
-                ],
-                "EARLY PRELIMS": [
-                    {"a": "FN EARLY A", "a_meta": "NR · 7-1", "b": "FN EARLY B", "b_meta": "NR · 6-2", "wt": "125 LB", "title": False, "rds": "3 RDS"},
-                    {"a": "FN EARLY C", "a_meta": "NR · 8-0", "b": "FN EARLY D", "b_meta": "NR · 9-3", "wt": "155 LB", "title": False, "rds": "3 RDS"},
-                ],
-            },
         },
         {
             "id": "ufc-325",
@@ -193,19 +177,6 @@ def load_board_data(today: date):
             "location": "QUDOS BANK ARENA · SYDNEY",
             "fighter_a": {"name": "FIGHTER S", "rank": "C", "record": "22-2", "img": ""},
             "fighter_b": {"name": "FIGHTER T", "rank": "#2", "record": "19-1", "img": ""},
-            "card": {
-                "MAIN CARD": [
-                    {"a": "FIGHTER S", "a_meta": "C · 22-2", "b": "FIGHTER T", "b_meta": "#2 · 19-1", "wt": "185 LB", "title": True, "rds": "5 RDS"},
-                    {"a": "FIGHTER U", "a_meta": "#3 · 16-2", "b": "FIGHTER V", "b_meta": "#5 · 18-3", "wt": "205 LB", "title": False, "rds": "3 RDS"},
-                    {"a": "FIGHTER W", "a_meta": "#6 · 14-1", "b": "FIGHTER X", "b_meta": "#8 · 15-4", "wt": "155 LB", "title": False, "rds": "3 RDS"},
-                ],
-                "PRELIMS": [
-                    {"a": "SYD PRELIM A", "a_meta": "NR · 11-2", "b": "SYD PRELIM B", "b_meta": "NR · 10-2", "wt": "170 LB", "title": False, "rds": "3 RDS"},
-                ],
-                "EARLY PRELIMS": [
-                    {"a": "SYD EARLY A", "a_meta": "NR · 8-1", "b": "SYD EARLY B", "b_meta": "NR · 7-0", "wt": "145 LB", "title": False, "rds": "3 RDS"},
-                ],
-            },
         },
         {
             "id": "ufc-fn-seattle",
@@ -223,16 +194,6 @@ def load_board_data(today: date):
             "location": "CLIMATE PLEDGE · SEATTLE",
             "fighter_a": {"name": "FIGHTER Y", "rank": "#4", "record": "18-3", "img": ""},
             "fighter_b": {"name": "FIGHTER Z", "rank": "#7", "record": "15-2", "img": ""},
-            "card": {
-                "MAIN CARD": [
-                    {"a": "FIGHTER Y", "a_meta": "#4 · 18-3", "b": "FIGHTER Z", "b_meta": "#7 · 15-2", "wt": "135 LB", "title": False, "rds": "5 RDS"},
-                    {"a": "SEA CO A", "a_meta": "#9 · 14-2", "b": "SEA CO B", "b_meta": "#11 · 17-5", "wt": "145 LB", "title": False, "rds": "3 RDS"},
-                ],
-                "PRELIMS": [
-                    {"a": "SEA PRELIM A", "a_meta": "NR · 9-2", "b": "SEA PRELIM B", "b_meta": "NR · 10-3", "wt": "155 LB", "title": False, "rds": "3 RDS"},
-                ],
-                "EARLY PRELIMS": [],
-            },
         },
         {
             "id": "ufc-326",
@@ -250,14 +211,6 @@ def load_board_data(today: date):
             "location": "T-MOBILE ARENA · LAS VEGAS",
             "fighter_a": {"name": "CHAMPION X", "rank": "C", "record": "16-0", "img": ""},
             "fighter_b": {"name": "CONTENDER Y", "rank": "#1", "record": "24-4", "img": ""},
-            "card": {
-                "MAIN CARD": [
-                    {"a": "CHAMPION X", "a_meta": "C · 16-0", "b": "CONTENDER Y", "b_meta": "#1 · 24-4", "wt": "145 LB", "title": True, "rds": "5 RDS"},
-                    {"a": "PPV CO A", "a_meta": "#3 · 15-1", "b": "PPV CO B", "b_meta": "#5 · 19-3", "wt": "155 LB", "title": False, "rds": "3 RDS"},
-                ],
-                "PRELIMS": [],
-                "EARLY PRELIMS": [],
-            },
         },
     ]
 
@@ -280,96 +233,71 @@ def load_board_data(today: date):
 
 
 # ---------------------------------------------------------
-# 3. STATE MANAGEMENT
+# 3. LOAD DATA & COMPUTE DATES
 # ---------------------------------------------------------
 now_local = get_now_local()
 today = now_local.date()
 upcoming, last_event, custom_ticker, last_synced, is_live_feed = load_board_data(today)
 
-if "ufc_view" not in st.session_state:
-    st.session_state.ufc_view = "home"
-if "ufc_section" not in st.session_state:
-    st.session_state.ufc_section = "MAIN CARD"
+hero = upcoming[0]
+future_slate = upcoming[1:5]
+countdown_text, is_live_now, is_fight_day = get_countdown_label(hero, today)
 
-# Check if Last Event is within 48 hours (0 to 2 days ago)
 show_last_event = False
 if last_event:
     le_date = parse_iso_date(last_event.get("iso_date", ""))
     if le_date is not None and 0 <= (today - le_date).days <= 2:
         show_last_event = True
 
-event_map = {ev["id"]: ev for ev in upcoming}
-if st.session_state.ufc_view not in ("home", "last_event") and st.session_state.ufc_view not in event_map:
-    st.session_state.ufc_view = "home"
-if st.session_state.ufc_view == "last_event" and not show_last_event:
-    st.session_state.ufc_view = "home"
-
-
-def open_home():
-    st.session_state.ufc_view = "home"
-
-
-def open_event(event_id: str):
-    st.session_state.ufc_view = event_id
-    st.session_state.ufc_section = "MAIN CARD"
-
-
-def open_last_event():
-    st.session_state.ufc_view = "last_event"
-
-
-def select_section(section_name: str):
-    st.session_state.ufc_section = section_name
-
 
 # ---------------------------------------------------------
-# 4. PHYSICAL HARDWARE / DOT-MATRIX LED CSS
+# 4. PHYSICAL HARDWARE CSS (CLEAN SMOKED GLASS, NO DOTS)
 # ---------------------------------------------------------
 st.markdown(
     clean_html(
         """
         <style>
-        @import url('https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700;800&family=Doto:wght@600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap');
+        @import url('https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap');
 
         .stApp {
             background-color: #090A0C;
         }
 
-        /* Tighten page padding so the unified chassis + button deck fit with zero scrolling */
         .block-container {
-            padding-top: 1.15rem !important;
-            padding-bottom: 0.75rem !important;
-            max-width: 1020px !important;
+            padding-top: 1.25rem !important;
+            padding-bottom: 1.5rem !important;
+            max-width: 1000px !important;
         }
 
         .board-stage {
             width: 100%;
-            margin: 0 auto 10px auto;
+            margin: 0 auto;
             font-family: 'JetBrains Mono', monospace;
             -webkit-font-smoothing: antialiased;
         }
 
-        /* Unified Matte Anodized Metal Chassis */
+        /* Separated Matte Anodized Metal Chassis Units */
         .chassis {
             position: relative;
-            background: linear-gradient(168deg, #22262D 0%, #15181D 46%, #0D0F12 100%);
+            background: linear-gradient(168deg, #22262D 0%, #15181D 48%, #0D0F12 100%);
             border: 1px solid #2D323C;
             border-radius: 14px;
-            padding: 14px 16px 16px 16px;
+            padding: 16px 18px 18px 18px;
             box-shadow:
                 inset 0 1px 0 rgba(255, 255, 255, 0.13),
                 inset 0 -1px 0 rgba(0, 0, 0, 0.9),
-                0 24px 52px rgba(0, 0, 0, 0.82),
-                0 5px 14px rgba(0, 0, 0, 0.6);
+                0 24px 52px rgba(0, 0, 0, 0.8),
+                0 6px 16px rgba(0, 0, 0, 0.58);
+            margin-bottom: 22px;
         }
 
         .chassis.ppv-chassis {
-            border-color: rgba(0, 176, 191, 0.42);
+            border-color: rgba(0, 176, 191, 0.44);
             box-shadow:
-                inset 0 1px 0 rgba(0, 224, 240, 0.16),
+                inset 0 1px 0 rgba(0, 210, 228, 0.18),
                 inset 0 -1px 0 rgba(0, 0, 0, 0.9),
-                0 0 28px rgba(0, 176, 191, 0.14),
-                0 24px 52px rgba(0, 0, 0, 0.85);
+                0 0 30px rgba(0, 176, 191, 0.14),
+                0 24px 52px rgba(0, 0, 0, 0.82);
         }
 
         /* Corner hex fasteners */
@@ -384,17 +312,17 @@ st.markdown(
                 0 1px 0 rgba(255, 255, 255, 0.08);
             z-index: 8;
         }
-        .screw.tl { top: 9px; left: 9px; }
-        .screw.tr { top: 9px; right: 9px; }
-        .screw.bl { bottom: 9px; left: 9px; }
-        .screw.br { bottom: 9px; right: 9px; }
+        .screw.tl { top: 10px; left: 10px; }
+        .screw.tr { top: 10px; right: 10px; }
+        .screw.bl { bottom: 10px; left: 10px; }
+        .screw.br { bottom: 10px; right: 10px; }
 
-        /* Top bezel hardware bar */
+        /* Top Bezel Strip */
         .bezel-bar {
             display: flex;
             justify-content: space-between;
             align-items: center;
-            padding: 0 14px 10px 14px;
+            padding: 0 14px 11px 14px;
             font-size: 0.65rem;
             letter-spacing: 0.18em;
             color: #6B7280;
@@ -428,61 +356,70 @@ st.markdown(
             50% { opacity: 0.45; transform: scale(0.92); }
         }
 
-        /* Recessed Smoked Glass Display Cavity + Front LED Diode Mesh */
+        /* Clean Recessed Smoked Glass Cavity (No Fake Dots) */
         .glass-cavity {
             position: relative;
-            background-color: #050607;
+            background: linear-gradient(180deg, #07090C 0%, #040507 100%);
             border-radius: 8px;
             border: 1px solid #090A0C;
             box-shadow:
                 inset 0 6px 20px rgba(0, 0, 0, 0.98),
-                inset 0 0 0 1px rgba(255, 255, 255, 0.04),
+                inset 0 0 0 1px rgba(255, 255, 255, 0.045),
                 0 1px 0 rgba(255, 255, 255, 0.08);
             overflow: hidden;
         }
 
-        /* Front-layer LED diode pixel mesh */
-        .glass-cavity::before {
-            content: "";
-            position: absolute;
-            inset: 0;
-            background-image: radial-gradient(rgba(0, 0, 0, 0.52) 0.9px, transparent 0.9px);
-            background-size: 3px 3px;
-            z-index: 5;
-            pointer-events: none;
-        }
-
-        /* Smoked glass diagonal surface reflection */
+        /* Subtle smooth smoked-glass surface sheen */
         .glass-cavity::after {
             content: "";
             position: absolute;
             inset: 0;
             background: linear-gradient(
                 122deg,
-                rgba(255, 255, 255, 0.048) 0%,
-                rgba(255, 255, 255, 0.012) 32%,
-                transparent 34%
+                rgba(255, 255, 255, 0.04) 0%,
+                rgba(255, 255, 255, 0.01) 30%,
+                transparent 32%
             );
             z-index: 6;
             pointer-events: none;
         }
 
-        /* Hero Area inside Unified Cavity */
-        .hero-panel {
+        /* Reset native details/summary markers for Safari & Chrome */
+        details.doll-root > summary,
+        details.nest-drawer > summary,
+        details.last-drawer > summary {
+            list-style: none;
+            cursor: pointer;
+            user-select: none;
+        }
+
+        details.doll-root > summary::-webkit-details-marker,
+        details.nest-drawer > summary::-webkit-details-marker,
+        details.last-drawer > summary::-webkit-details-marker {
+            display: none;
+        }
+
+        /* Clickable Hero Summary */
+        .hero-summary {
             position: relative;
             overflow: hidden;
-            border-bottom: 1px solid #13171F;
-            background: radial-gradient(circle at 28% 50%, rgba(0, 176, 191, 0.065), transparent 62%);
+            display: block;
+            background: radial-gradient(circle at 26% 50%, rgba(0, 176, 191, 0.06), transparent 60%);
+            transition: background-color 0.16s ease;
         }
 
-        .hero-panel.ppv-hero {
+        .hero-summary.ppv-hero {
             background:
-                radial-gradient(circle at 22% 45%, rgba(0, 176, 191, 0.14), transparent 58%),
-                linear-gradient(180deg, rgba(0, 176, 191, 0.05) 0%, transparent 100%);
-            box-shadow: inset 0 2px 0 rgba(0, 176, 191, 0.45);
+                radial-gradient(circle at 22% 45%, rgba(0, 176, 191, 0.13), transparent 56%),
+                linear-gradient(180deg, rgba(0, 176, 191, 0.045) 0%, transparent 100%);
+            box-shadow: inset 0 2px 0 rgba(0, 176, 191, 0.48);
         }
 
-        /* Background Fighter Silhouettes / Headshots */
+        .hero-summary:hover {
+            background-color: rgba(0, 176, 191, 0.03);
+        }
+
+        /* Background Fighter Silhouettes / Headshots (Anchored Inside Hero Only) */
         .portrait-wrap {
             position: absolute;
             inset: 0;
@@ -493,26 +430,26 @@ st.markdown(
 
         .portrait-img {
             position: absolute;
-            bottom: -6px;
-            height: 158px;
+            bottom: -8px;
+            height: 170px;
             width: auto;
             opacity: 0.34;
-            filter: contrast(1.15) saturate(0.4);
-            -webkit-mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.95) 30%, rgba(0, 0, 0, 0) 100%);
-            mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.95) 30%, rgba(0, 0, 0, 0) 100%);
+            filter: contrast(1.12) saturate(0.45);
+            -webkit-mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.95) 32%, rgba(0, 0, 0, 0) 100%);
+            mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.95) 32%, rgba(0, 0, 0, 0) 100%);
         }
 
-        .portrait-img.left { left: 8px; }
-        .portrait-img.right { left: 260px; }
+        .portrait-img.left { left: 10px; }
+        .portrait-img.right { left: 265px; }
 
         .portrait-scrim {
             position: absolute;
             inset: 0;
             background: linear-gradient(
                 90deg,
-                rgba(5, 6, 7, 0.35) 0%,
-                rgba(5, 6, 7, 0.62) 55%,
-                rgba(5, 6, 7, 0.94) 74%
+                rgba(5, 6, 8, 0.34) 0%,
+                rgba(5, 6, 8, 0.62) 55%,
+                rgba(5, 6, 8, 0.94) 74%
             );
             z-index: 2;
             pointer-events: none;
@@ -522,10 +459,10 @@ st.markdown(
             position: relative;
             z-index: 3;
             display: grid;
-            grid-template-columns: minmax(0, 1.75fr) minmax(215px, 1fr);
+            grid-template-columns: minmax(0, 1.72fr) minmax(225px, 1fr);
             align-items: center;
-            padding: 18px 24px 16px 24px;
-            gap: 20px;
+            padding: 24px 26px 20px 26px;
+            gap: 22px;
         }
 
         .hero-left {
@@ -537,7 +474,7 @@ st.markdown(
             align-items: center;
             flex-wrap: wrap;
             gap: 8px;
-            margin-bottom: 6px;
+            margin-bottom: 8px;
         }
 
         .event-tag {
@@ -545,7 +482,7 @@ st.markdown(
             font-weight: 700;
             letter-spacing: 0.16em;
             color: #00B0BF;
-            text-shadow: 0 0 10px rgba(0, 176, 191, 0.45);
+            text-shadow: 0 0 10px rgba(0, 176, 191, 0.4);
             text-transform: uppercase;
         }
 
@@ -555,10 +492,10 @@ st.markdown(
             letter-spacing: 0.14em;
             padding: 2px 7px;
             border-radius: 3px;
-            background: rgba(0, 176, 191, 0.18);
-            border: 1px solid rgba(0, 176, 191, 0.65);
+            background: rgba(0, 176, 191, 0.16);
+            border: 1px solid rgba(0, 176, 191, 0.62);
             color: #5CE8F5;
-            box-shadow: 0 0 10px rgba(0, 176, 191, 0.28);
+            box-shadow: 0 0 10px rgba(0, 176, 191, 0.24);
         }
 
         .badge-title {
@@ -567,19 +504,16 @@ st.markdown(
             letter-spacing: 0.14em;
             padding: 2px 7px;
             border-radius: 3px;
-            background: rgba(244, 241, 234, 0.1);
-            border: 1px solid rgba(244, 241, 234, 0.4);
+            background: rgba(244, 241, 234, 0.09);
+            border: 1px solid rgba(244, 241, 234, 0.36);
             color: #F4F1EA;
-            text-shadow: 0 0 8px rgba(244, 241, 234, 0.35);
         }
 
         .badge-countdown {
-            font-family: 'Doto', 'JetBrains Mono', monospace;
-            font-size: 0.74rem;
-            font-weight: 800;
-            letter-spacing: 0.12em;
+            font-size: 0.7rem;
+            font-weight: 700;
+            letter-spacing: 0.13em;
             color: #00D2E4;
-            text-shadow: 0 0 8px rgba(0, 176, 191, 0.45);
         }
 
         .badge-countdown.live {
@@ -589,17 +523,17 @@ st.markdown(
 
         .hero-fighters {
             font-family: 'Barlow Condensed', sans-serif;
-            font-size: clamp(1.45rem, 3.1vw, 2.55rem);
+            font-size: clamp(1.5rem, 3.2vw, 2.7rem);
             font-weight: 800;
-            line-height: 1.02;
+            line-height: 1.03;
             letter-spacing: 0.025em;
             color: #F4F1EA;
-            text-shadow: 0 2px 12px rgba(0, 0, 0, 0.9), 0 0 14px rgba(244, 241, 234, 0.18);
+            text-shadow: 0 2px 12px rgba(0, 0, 0, 0.85), 0 0 14px rgba(244, 241, 234, 0.14);
             text-transform: uppercase;
             white-space: nowrap;
             overflow: hidden;
             text-overflow: ellipsis;
-            margin: 0 0 5px 0;
+            margin: 0 0 6px 0;
         }
 
         .hero-vs {
@@ -608,7 +542,7 @@ st.markdown(
             font-weight: 600;
             color: #6B7280;
             vertical-align: middle;
-            margin: 0 9px;
+            margin: 0 10px;
             letter-spacing: 0.1em;
             text-shadow: none;
         }
@@ -617,10 +551,10 @@ st.markdown(
             display: flex;
             align-items: center;
             gap: 10px;
-            font-size: 0.7rem;
-            letter-spacing: 0.1em;
+            font-size: 0.72rem;
+            letter-spacing: 0.09em;
             color: #B4BECB;
-            margin-bottom: 6px;
+            margin-bottom: 7px;
             white-space: nowrap;
             overflow: hidden;
             text-overflow: ellipsis;
@@ -637,7 +571,7 @@ st.markdown(
         }
 
         .hero-location {
-            font-size: 0.68rem;
+            font-size: 0.7rem;
             letter-spacing: 0.12em;
             color: #717A87;
             text-transform: uppercase;
@@ -646,10 +580,10 @@ st.markdown(
             text-overflow: ellipsis;
         }
 
-        /* Right Side Dot-Matrix Readout */
+        /* Right Side Date / Time Readout */
         .hero-time-col {
             border-left: 1px solid #181C24;
-            padding-left: 20px;
+            padding-left: 22px;
             display: flex;
             flex-direction: column;
             justify-content: center;
@@ -660,15 +594,14 @@ st.markdown(
         }
 
         .hero-primary {
-            font-family: 'Doto', 'JetBrains Mono', monospace;
-            font-size: clamp(1.55rem, 2.5vw, 2.25rem);
-            font-weight: 800;
-            line-height: 1.02;
-            letter-spacing: 0.03em;
-            color: #00D2E4;
+            font-size: clamp(1.6rem, 2.5vw, 2.25rem);
+            font-weight: 700;
+            line-height: 1.04;
+            letter-spacing: -0.01em;
+            color: #00B0BF;
             text-shadow:
-                0 0 14px rgba(0, 176, 191, 0.52),
-                0 0 3px rgba(0, 210, 228, 0.7);
+                0 0 16px rgba(0, 176, 191, 0.42),
+                0 0 3px rgba(0, 176, 191, 0.55);
             white-space: nowrap;
             text-transform: uppercase;
         }
@@ -681,20 +614,19 @@ st.markdown(
         }
 
         .hero-tz {
-            font-family: 'JetBrains Mono', monospace;
-            font-size: 0.7rem;
+            font-size: 0.74rem;
             font-weight: 600;
             color: #007C87;
             margin-left: 4px;
+            letter-spacing: 0.08em;
             text-shadow: none;
         }
 
         .hero-secondary {
-            margin-top: 6px;
-            font-family: 'Doto', 'JetBrains Mono', monospace;
-            font-size: 0.92rem;
-            font-weight: 700;
-            letter-spacing: 0.08em;
+            margin-top: 8px;
+            font-size: 0.88rem;
+            font-weight: 600;
+            letter-spacing: 0.1em;
             color: #E2E8F0;
             white-space: nowrap;
             text-transform: uppercase;
@@ -702,24 +634,220 @@ st.markdown(
 
         .hero-prelims {
             margin-top: 4px;
-            font-size: 0.65rem;
+            font-size: 0.66rem;
             letter-spacing: 0.1em;
             color: #647080;
             white-space: nowrap;
             text-transform: uppercase;
         }
 
-        /* Integrated Recessed Ticker Rail */
-        .ticker-rail {
+        .hero-expand-cue {
+            margin-top: 12px;
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            font-size: 0.62rem;
+            font-weight: 700;
+            letter-spacing: 0.15em;
+            color: #00B0BF;
+            text-transform: uppercase;
+            padding: 3px 8px;
+            border-radius: 4px;
+            background: rgba(0, 176, 191, 0.08);
+            border: 1px solid rgba(0, 176, 191, 0.28);
+        }
+
+        .chev {
+            display: inline-block;
+            width: 6px;
+            height: 6px;
+            border-right: 1.5px solid currentColor;
+            border-bottom: 1.5px solid currentColor;
+            transform: rotate(45deg);
+            margin-top: -2px;
+            transition: transform 0.18s ease;
+        }
+
+        details.doll-root[open] > summary .hero-expand-cue .chev,
+        details.nest-drawer[open] > summary .chev,
+        details.last-drawer[open] > summary .chev {
+            transform: rotate(-135deg);
+            margin-top: 3px;
+        }
+
+        /* -----------------------------------------------------
+           RUSSIAN NESTING DOLL LAYERS (INSIDE HERO ONLY)
+           ----------------------------------------------------- */
+        .nest-layer-1 {
             position: relative;
             z-index: 3;
-            background: #030405;
-            border-bottom: 1px solid #13171F;
-            padding: 6px 0;
+            background: #05070A;
+            border-top: 1px solid rgba(0, 176, 191, 0.28);
+            padding: 14px 20px 18px 20px;
+            box-shadow: inset 0 8px 18px rgba(0, 0, 0, 0.75);
+        }
+
+        .nest-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 0 6px 10px 6px;
+            border-bottom: 1px solid #131820;
+            margin-bottom: 6px;
+            font-size: 0.66rem;
+            font-weight: 700;
+            letter-spacing: 0.18em;
+            color: #00B0BF;
+            text-transform: uppercase;
+        }
+
+        .nest-header span.muted {
+            color: #647080;
+            font-weight: 500;
+        }
+
+        .bout-row {
+            display: grid;
+            grid-template-columns: 72px minmax(0, 1fr) 82px;
+            align-items: center;
+            gap: 14px;
+            padding: 10px 10px;
+            border-bottom: 1px solid #10141C;
+            border-radius: 4px;
+        }
+
+        .bout-row:last-of-type {
+            border-bottom: none;
+        }
+
+        .bout-row.title-bout {
+            background: linear-gradient(90deg, rgba(0, 176, 191, 0.09) 0%, transparent 60%);
+            box-shadow: inset 2px 0 0 #00B0BF;
+        }
+
+        .bout-wt {
+            font-size: 0.7rem;
+            font-weight: 700;
+            color: #00B0BF;
+            letter-spacing: 0.08em;
+        }
+
+        .bout-center {
+            min-width: 0;
+        }
+
+        .bout-fighters {
+            font-family: 'Barlow Condensed', sans-serif;
+            font-size: clamp(1.05rem, 1.9vw, 1.38rem);
+            font-weight: 700;
+            letter-spacing: 0.03em;
+            color: #F4F1EA;
+            text-transform: uppercase;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .bout-meta {
+            font-size: 0.65rem;
+            letter-spacing: 0.08em;
+            color: #6E7785;
+            margin-top: 2px;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .bout-rds {
+            text-align: right;
+            font-size: 0.68rem;
+            font-weight: 700;
+            letter-spacing: 0.1em;
+            color: #8B95A5;
+            white-space: nowrap;
+        }
+
+        .bout-rds.title-rds {
+            color: #F4F1EA;
+        }
+
+        /* Nested Layer 2 (Prelims) & Layer 3 (Early Prelims) */
+        details.nest-drawer {
+            margin-top: 12px;
+            background: #080B0F;
+            border: 1px solid #181E27;
+            border-left: 3px solid #007C87;
+            border-radius: 6px;
+            overflow: hidden;
+            box-shadow: inset 0 2px 10px rgba(0, 0, 0, 0.75);
+        }
+
+        details.nest-drawer.depth-3 {
+            margin-top: 10px;
+            background: #0A0E14;
+            border-color: #1D2430;
+            border-left-color: #3D5661;
+        }
+
+        .nest-summary {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 11px 14px;
+            font-size: 0.68rem;
+            font-weight: 700;
+            letter-spacing: 0.16em;
+            color: #CBD5E1;
+            text-transform: uppercase;
+            transition: background-color 0.14s ease;
+        }
+
+        .nest-summary:hover {
+            background-color: rgba(0, 176, 191, 0.06);
+            color: #F4F1EA;
+        }
+
+        .nest-summary-left {
+            display: inline-flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .nest-count {
+            font-size: 0.62rem;
+            color: #00B0BF;
+            font-weight: 600;
+            letter-spacing: 0.12em;
+        }
+
+        .nest-summary-right {
+            display: inline-flex;
+            align-items: center;
+            gap: 10px;
+            color: #6B7280;
+            font-size: 0.66rem;
+        }
+
+        .nest-body {
+            padding: 6px 14px 14px 14px;
+            border-top: 1px solid #141922;
+        }
+
+        /* Recessed Ticker Strip inside Bottom of Hero Chassis */
+        .ticker-rail {
+            margin-top: 14px;
+            position: relative;
+            background: #040506;
+            border-radius: 5px;
+            border: 1px solid #090A0C;
+            box-shadow:
+                inset 0 3px 10px rgba(0, 0, 0, 0.95),
+                0 1px 0 rgba(255, 255, 255, 0.07);
+            padding: 8px 0;
             overflow: hidden;
             white-space: nowrap;
-            -webkit-mask-image: linear-gradient(90deg, transparent 0%, black 5%, black 95%, transparent 100%);
-            mask-image: linear-gradient(90deg, transparent 0%, black 5%, black 95%, transparent 100%);
+            -webkit-mask-image: linear-gradient(90deg, transparent 0%, black 6%, black 94%, transparent 100%);
+            mask-image: linear-gradient(90deg, transparent 0%, black 6%, black 94%, transparent 100%);
         }
 
         .ticker-track {
@@ -734,22 +862,21 @@ st.markdown(
 
         .ticker-chunk {
             display: inline-block;
-            padding-right: 40px;
-            font-family: 'Doto', 'JetBrains Mono', monospace;
-            font-size: 0.76rem;
-            font-weight: 700;
-            letter-spacing: 0.08em;
+            padding-right: 44px;
+            font-size: 0.74rem;
+            letter-spacing: 0.1em;
             color: #9CA3AF;
         }
 
         .ticker-chunk strong {
-            color: #00D2E4;
-            text-shadow: 0 0 8px rgba(0, 176, 191, 0.35);
+            color: #00B0BF;
+            font-weight: 700;
+            text-shadow: 0 0 8px rgba(0, 176, 191, 0.3);
         }
 
         .ticker-div {
             color: #374151;
-            margin: 0 10px;
+            margin: 0 11px;
         }
 
         @keyframes slow-crawl {
@@ -757,25 +884,30 @@ st.markdown(
             100% { transform: translateX(-50%); }
         }
 
-        /* Compact 4-Row Upcoming Slate inside Same Cavity */
+        /* Separate Lower Chassis: Clean Scannable Future Slate */
         .slate-row {
             position: relative;
             z-index: 3;
             display: grid;
-            grid-template-columns: 64px minmax(0, 1fr) auto;
+            grid-template-columns: 74px minmax(0, 1fr) auto;
             align-items: center;
-            gap: 16px;
-            padding: 10px 22px;
-            border-bottom: 1px solid #101319;
+            gap: 18px;
+            padding: 15px 24px;
+            border-bottom: 1px solid #12151C;
             font-variant-numeric: tabular-nums;
+            transition: background-color 0.15s ease;
         }
 
         .slate-row:last-child {
             border-bottom: none;
         }
 
+        .slate-row:hover {
+            background-color: rgba(0, 176, 191, 0.035);
+        }
+
         .slate-row.ppv-row {
-            background: linear-gradient(90deg, rgba(0, 176, 191, 0.085) 0%, transparent 45%);
+            background: linear-gradient(90deg, rgba(0, 176, 191, 0.075) 0%, transparent 48%);
             box-shadow: inset 3px 0 0 #00B0BF;
         }
 
@@ -784,12 +916,12 @@ st.markdown(
             flex-direction: column;
             align-items: center;
             justify-content: center;
-            background: #0A0C10;
+            background: #0B0D11;
             border: 1px solid #1A1E26;
             border-radius: 5px;
-            padding: 4px 4px;
-            box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.9);
-            line-height: 1.05;
+            padding: 6px 5px;
+            box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.88);
+            line-height: 1.08;
         }
 
         .slate-row.ppv-row .date-tile {
@@ -797,19 +929,17 @@ st.markdown(
         }
 
         .date-mo {
-            font-family: 'Doto', 'JetBrains Mono', monospace;
             font-size: 0.62rem;
-            letter-spacing: 0.1em;
-            color: #00D2E4;
-            font-weight: 800;
+            letter-spacing: 0.16em;
+            color: #00B0BF;
+            font-weight: 700;
         }
 
         .date-num {
-            font-family: 'Doto', 'JetBrains Mono', monospace;
-            font-size: 1.08rem;
-            font-weight: 800;
+            font-size: 1.18rem;
+            font-weight: 700;
             color: #F4F1EA;
-            margin-top: 1px;
+            margin-top: 2px;
         }
 
         .slate-center {
@@ -818,11 +948,11 @@ st.markdown(
 
         .slate-matchup {
             font-family: 'Barlow Condensed', sans-serif;
-            font-size: clamp(1.05rem, 1.85vw, 1.38rem);
+            font-size: clamp(1.1rem, 2vw, 1.5rem);
             font-weight: 700;
             letter-spacing: 0.03em;
             color: #F4F1EA;
-            line-height: 1.08;
+            line-height: 1.1;
             text-transform: uppercase;
             white-space: nowrap;
             overflow: hidden;
@@ -838,10 +968,10 @@ st.markdown(
         }
 
         .slate-sub {
-            font-size: 0.66rem;
+            font-size: 0.69rem;
             letter-spacing: 0.1em;
             color: #6B7280;
-            margin-top: 2px;
+            margin-top: 3px;
             text-transform: uppercase;
             white-space: nowrap;
             overflow: hidden;
@@ -865,145 +995,61 @@ st.markdown(
         }
 
         .slate-time {
-            font-family: 'Doto', 'JetBrains Mono', monospace;
-            font-size: 0.92rem;
-            font-weight: 800;
-            color: #D1D5DB;
+            font-size: 0.94rem;
+            font-weight: 600;
+            color: #CBD5E1;
         }
 
         .slate-row.ppv-row .slate-time {
             color: #00D2E4;
-            text-shadow: 0 0 8px rgba(0, 176, 191, 0.35);
+            text-shadow: 0 0 10px rgba(0, 176, 191, 0.32);
         }
 
         .slate-wk {
-            font-size: 0.6rem;
-            letter-spacing: 0.12em;
+            font-size: 0.62rem;
+            letter-spacing: 0.13em;
             color: #525866;
-            margin-top: 1px;
+            margin-top: 2px;
         }
 
-        /* Expanded Event Card & Last Event Detail View */
-        .detail-header {
-            position: relative;
-            z-index: 3;
+        /* Slim Spoiler-Free Last Event Drawer (48h Window) */
+        details.last-drawer {
+            background: linear-gradient(168deg, #1A1D23 0%, #111318 100%);
+            border: 1px solid #262A33;
+            border-radius: 10px;
+            overflow: hidden;
+            box-shadow: 0 12px 28px rgba(0, 0, 0, 0.65);
+        }
+
+        .last-summary {
             display: flex;
             justify-content: space-between;
             align-items: center;
-            gap: 16px;
-            padding: 16px 24px 14px 24px;
-            border-bottom: 1px solid #141922;
-            background: linear-gradient(180deg, rgba(0, 176, 191, 0.07) 0%, transparent 100%);
-        }
-
-        .detail-title {
-            font-family: 'Barlow Condensed', sans-serif;
-            font-size: 1.75rem;
-            font-weight: 800;
-            letter-spacing: 0.04em;
-            color: #F4F1EA;
-            line-height: 1.05;
-            text-transform: uppercase;
-        }
-
-        .detail-sub {
+            padding: 12px 20px;
             font-size: 0.68rem;
-            letter-spacing: 0.12em;
-            color: #717A87;
-            margin-top: 3px;
-            text-transform: uppercase;
-        }
-
-        .detail-right {
-            text-align: right;
-            white-space: nowrap;
-        }
-
-        .detail-date {
-            font-family: 'Doto', 'JetBrains Mono', monospace;
-            font-size: 1.1rem;
-            font-weight: 800;
-            color: #00D2E4;
-            text-shadow: 0 0 10px rgba(0, 176, 191, 0.4);
-        }
-
-        .detail-times {
-            font-size: 0.64rem;
-            letter-spacing: 0.1em;
-            color: #9CA3AF;
-            margin-top: 3px;
-        }
-
-        .bout-row {
-            position: relative;
-            z-index: 3;
-            display: grid;
-            grid-template-columns: 74px minmax(0, 1fr) 74px;
-            align-items: center;
-            gap: 14px;
-            padding: 11px 24px;
-            border-bottom: 1px solid #101319;
-        }
-
-        .bout-row:last-child {
-            border-bottom: none;
-        }
-
-        .bout-row.title-bout {
-            background: linear-gradient(90deg, rgba(0, 176, 191, 0.1) 0%, transparent 55%);
-            box-shadow: inset 3px 0 0 #00B0BF;
-        }
-
-        .bout-wt {
-            font-family: 'Doto', 'JetBrains Mono', monospace;
-            font-size: 0.74rem;
-            font-weight: 800;
-            color: #00D2E4;
-            letter-spacing: 0.06em;
-        }
-
-        .bout-center {
-            min-width: 0;
-        }
-
-        .bout-fighters {
-            font-family: 'Barlow Condensed', sans-serif;
-            font-size: clamp(1.05rem, 1.9vw, 1.4rem);
             font-weight: 700;
-            letter-spacing: 0.03em;
-            color: #F4F1EA;
-            text-transform: uppercase;
-            white-space: nowrap;
-            overflow: hidden;
-            text-overflow: ellipsis;
-        }
-
-        .bout-meta {
-            font-size: 0.65rem;
-            letter-spacing: 0.09em;
-            color: #717A87;
-            margin-top: 2px;
-            white-space: nowrap;
-            overflow: hidden;
-            text-overflow: ellipsis;
-        }
-
-        .bout-rds {
-            text-align: right;
-            font-family: 'Doto', 'JetBrains Mono', monospace;
-            font-size: 0.74rem;
-            font-weight: 800;
+            letter-spacing: 0.16em;
             color: #9CA3AF;
-            white-space: nowrap;
+            text-transform: uppercase;
         }
 
-        .bout-rds.title-rds {
+        .last-summary:hover {
             color: #F4F1EA;
+        }
+
+        .last-tag {
+            color: #00B0BF;
+            margin-right: 10px;
+        }
+
+        .last-body {
+            background: #050608;
+            border-top: 1px solid #181C24;
+            padding: 8px 18px 14px 18px;
         }
 
         .result-winner {
             color: #00D2E4;
-            text-shadow: 0 0 8px rgba(0, 176, 191, 0.35);
         }
 
         .result-loser {
@@ -1012,96 +1058,37 @@ st.markdown(
 
         .result-finish {
             text-align: right;
-            font-family: 'Doto', 'JetBrains Mono', monospace;
-            font-size: 0.82rem;
-            font-weight: 800;
-            color: #00D2E4;
+            font-size: 0.74rem;
+            font-weight: 700;
+            color: #00B0BF;
             white-space: nowrap;
         }
 
         .result-detail {
-            font-family: 'JetBrains Mono', monospace;
-            font-size: 0.62rem;
+            font-size: 0.6rem;
+            font-weight: 500;
             color: #6B7280;
             margin-top: 2px;
-        }
-
-        .empty-section {
-            position: relative;
-            z-index: 3;
-            padding: 40px 24px;
-            text-align: center;
-            font-family: 'Doto', 'JetBrains Mono', monospace;
-            font-size: 0.9rem;
-            letter-spacing: 0.14em;
-            color: #525866;
-        }
-
-        /* Tactile Matte Hardware Button Deck Below Chassis */
-        div[data-testid="stHorizontalBlock"] {
-            gap: 0.45rem !important;
-        }
-
-        .stButton > button {
-            background: linear-gradient(180deg, #1E2229 0%, #13161B 100%) !important;
-            color: #B4BECB !important;
-            border: 1px solid #2B303A !important;
-            border-radius: 7px !important;
-            font-family: 'JetBrains Mono', monospace !important;
-            font-size: 0.72rem !important;
-            font-weight: 700 !important;
-            letter-spacing: 0.1em !important;
-            text-transform: uppercase !important;
-            padding: 0.55rem 0.4rem !important;
-            min-height: 2.55rem !important;
-            box-shadow:
-                inset 0 1px 0 rgba(255, 255, 255, 0.1),
-                0 3px 0 #090B0E,
-                0 5px 10px rgba(0, 0, 0, 0.6) !important;
-            transition: all 0.12s ease !important;
-        }
-
-        .stButton > button:hover {
-            border-color: rgba(0, 176, 191, 0.6) !important;
-            color: #F4F1EA !important;
-        }
-
-        .stButton > button:active {
-            transform: translateY(2px) !important;
-            box-shadow:
-                inset 0 2px 5px rgba(0, 0, 0, 0.85),
-                0 1px 0 #090B0E !important;
-        }
-
-        .stButton > button[kind="primary"],
-        .stButton > button[data-testid="stBaseButton-primary"] {
-            background: linear-gradient(180deg, #162B30 0%, #0E1B1E 100%) !important;
-            color: #5CE8F5 !important;
-            border-color: #00B0BF !important;
-            box-shadow:
-                inset 0 1px 0 rgba(92, 232, 245, 0.35),
-                0 0 14px rgba(0, 176, 191, 0.25),
-                0 3px 0 #071012 !important;
         }
 
         @media (max-width: 720px) {
             .hero-grid {
                 grid-template-columns: 1fr;
-                padding: 16px 18px;
-                gap: 14px;
+                padding: 20px 18px;
+                gap: 16px;
             }
             .hero-time-col {
                 border-left: none;
                 border-top: 1px solid #181C24;
                 padding-left: 0;
-                padding-top: 12px;
+                padding-top: 14px;
                 align-items: flex-start;
                 text-align: left;
             }
-            .portrait-img.right { left: 160px; }
+            .portrait-img.right { left: 165px; }
             .slate-row {
-                grid-template-columns: 56px minmax(0, 1fr);
-                padding: 10px 16px;
+                grid-template-columns: 64px minmax(0, 1fr);
+                padding: 14px 16px;
                 gap: 12px;
             }
             .slate-time-col {
@@ -1117,8 +1104,31 @@ st.markdown(
 
 
 # ---------------------------------------------------------
-# 5. RENDER FUNCTIONS
+# 5. HTML BUILDERS
 # ---------------------------------------------------------
+def render_bout_list(bouts: list) -> str:
+    if not bouts:
+        return '<div class="bout-meta" style="padding:10px 6px;">BOUTS TO BE ANNOUNCED</div>'
+    rows = []
+    for b in bouts:
+        row_cls = "bout-row title-bout" if b.get("title") else "bout-row"
+        rds_cls = "bout-rds title-rds" if b.get("title") else "bout-rds"
+        rds_text = "TITLE · 5R" if b.get("title") else b.get("rds", "3 RDS")
+        rows.append(
+            f"""
+            <div class="{row_cls}">
+                <div class="bout-wt">{b.get("wt", "")}</div>
+                <div class="bout-center">
+                    <div class="bout-fighters">{b["a"]}<span class="slate-vs">VS</span>{b["b"]}</div>
+                    <div class="bout-meta">{b.get("a_meta", "")} &nbsp;//&nbsp; {b.get("b_meta", "")}</div>
+                </div>
+                <div class="{rds_cls}">{rds_text}</div>
+            </div>
+            """
+        )
+    return "".join(rows)
+
+
 def build_ticker_html(events_list: list, custom_items: list) -> str:
     chunks = []
     if custom_items:
@@ -1145,100 +1155,180 @@ def build_ticker_html(events_list: list, custom_items: list) -> str:
     return "".join(chunks) * 2
 
 
-def render_home_screen():
-    hero = upcoming[0]
-    slate = upcoming[1:5]
-    countdown_text, is_live_now, is_fight_day = get_countdown_label(hero, today)
+# Hero metadata
+fa = hero["fighter_a"]
+fb = hero["fighter_b"]
+img_a = fa.get("img") or SILHOUETTE_LEFT
+img_b = fb.get("img") or SILHOUETTE_RIGHT
 
-    fa = hero["fighter_a"]
-    fb = hero["fighter_b"]
-    img_a = fa.get("img") or SILHOUETTE_LEFT
-    img_b = fb.get("img") or SILHOUETTE_RIGHT
+chassis_cls = "chassis ppv-chassis" if hero.get("is_ppv") else "chassis"
+hero_cls = "hero-summary ppv-hero" if hero.get("is_ppv") else "hero-summary"
+pilot_cls = "pilot-led live" if is_live_now else "pilot-led"
+pilot_label = "LIVE NOW" if is_live_now else ("LIVE FEED" if is_live_feed else "DEMO FEED")
 
-    chassis_cls = "chassis ppv-chassis" if hero.get("is_ppv") else "chassis"
-    hero_cls = "hero-panel ppv-hero" if hero.get("is_ppv") else "hero-panel"
-    pilot_cls = "pilot-led live" if is_live_now else "pilot-led"
-    pilot_label = "LIVE NOW" if is_live_now else ("LIVE FEED" if is_live_feed else "DEMO FEED")
-    sync_label = f"SYNC {last_synced}"
+badges_html = f'<span class="event-tag">{hero["event"]}</span>'
+if hero.get("is_ppv"):
+    badges_html += '<span class="badge-ppv">PPV</span>'
+if hero.get("is_title"):
+    badges_html += '<span class="badge-title">TITLE BOUT</span>'
+cd_cls = "badge-countdown live" if is_live_now else "badge-countdown"
+badges_html += f'<span class="{cd_cls}">&bull; {countdown_text}</span>'
 
-    badges_html = f'<span class="event-tag">{hero["event"]}</span>'
-    if hero.get("is_ppv"):
-        badges_html += '<span class="badge-ppv">PPV</span>'
-    if hero.get("is_title"):
-        badges_html += '<span class="badge-title">TITLE BOUT</span>'
-    cd_cls = "badge-countdown live" if is_live_now else "badge-countdown"
-    badges_html += f'<span class="{cd_cls}">&bull; {countdown_text}</span>'
+tz = hero.get("timezone", "")
+tz_span = f'<span class="hero-tz">{tz}</span>' if tz else ""
+if is_live_now:
+    primary_cls = "hero-primary live-primary"
+    primary_html = "LIVE NOW"
+    secondary_html = f'MAIN {hero["main_card_time"]} {tz}'.strip()
+elif is_fight_day:
+    primary_cls = "hero-primary"
+    primary_html = f'{hero["main_card_time"]}{tz_span}'
+    secondary_html = f'TODAY &middot; {hero["month"]} {hero["day"]}'
+else:
+    primary_cls = "hero-primary"
+    primary_html = f'{hero["weekday"]} {hero["month"]} {hero["day"]}'
+    secondary_html = f'MAIN {hero["main_card_time"]} {tz}'.strip()
 
-    # Dynamic Date / Time prominence swap on Fight Day or Live state
-    tz = hero.get("timezone", "")
-    tz_span = f'<span class="hero-tz">{tz}</span>' if tz else ""
-    if is_live_now:
-        primary_cls = "hero-primary live-primary"
-        primary_html = "LIVE NOW"
-        secondary_html = f'MAIN {hero["main_card_time"]} {tz}'.strip()
-    elif is_fight_day:
-        primary_cls = "hero-primary"
-        primary_html = f'{hero["main_card_time"]}{tz_span}'
-        secondary_html = f'TODAY &middot; {hero["month"]} {hero["day"]}'
-    else:
-        primary_cls = "hero-primary"
-        primary_html = f'{hero["weekday"]} {hero["month"]} {hero["day"]}'
-        secondary_html = f'MAIN {hero["main_card_time"]} {tz}'.strip()
+prelim_parts = []
+if hero.get("prelim_time"):
+    prelim_parts.append(f'PRELIMS {hero["prelim_time"]}')
+if hero.get("early_prelim_time"):
+    prelim_parts.append(f'EARLY {hero["early_prelim_time"]}')
+prelim_line = " · ".join(prelim_parts)
 
-    prelim_parts = []
-    if hero.get("prelim_time"):
-        prelim_parts.append(f'PRELIMS {hero["prelim_time"]}')
-    if hero.get("early_prelim_time"):
-        prelim_parts.append(f'EARLY {hero["early_prelim_time"]}')
-    prelim_line = " · ".join(prelim_parts)
+# Nested Hero Card Layers (Main Card -> Prelims -> Early Prelims)
+hero_card = hero.get("card", {})
+main_bouts = hero_card.get("MAIN CARD", [])
+prelim_bouts = hero_card.get("PRELIMS", [])
+early_bouts = hero_card.get("EARLY PRELIMS", [])
 
-    ticker_html = build_ticker_html(upcoming, custom_ticker)
+early_drawer_html = ""
+if early_bouts:
+    early_drawer_html = f"""
+    <details class="nest-drawer depth-3">
+        <summary class="nest-summary">
+            <span class="nest-summary-left">
+                <span>EARLY PRELIMS</span>
+                <span class="nest-count">{len(early_bouts)} BOUTS</span>
+            </span>
+            <span class="nest-summary-right">
+                <span>{hero.get("early_prelim_time", "TBA")} {tz}</span>
+                <span class="chev"></span>
+            </span>
+        </summary>
+        <div class="nest-body">
+            {render_bout_list(early_bouts)}
+        </div>
+    </details>
+    """
 
-    slate_rows = []
-    for ev in slate:
-        s_fa = ev["fighter_a"]
-        s_fb = ev["fighter_b"]
-        row_cls = "slate-row ppv-row" if ev.get("is_ppv") else "slate-row"
-        ppv_tag = '<span class="slate-ppv-tag">PPV</span>' if ev.get("is_ppv") else ""
-        title_suffix = " &middot; TITLE" if ev.get("is_title") else ""
-        tz_row = ev.get("timezone", "")
-        slate_rows.append(
+prelim_drawer_html = ""
+if prelim_bouts or early_bouts:
+    prelim_drawer_html = f"""
+    <details class="nest-drawer depth-2">
+        <summary class="nest-summary">
+            <span class="nest-summary-left">
+                <span>PRELIMS</span>
+                <span class="nest-count">{len(prelim_bouts)} BOUTS</span>
+            </span>
+            <span class="nest-summary-right">
+                <span>{hero.get("prelim_time", "TBA")} {tz}</span>
+                <span class="chev"></span>
+            </span>
+        </summary>
+        <div class="nest-body">
+            {render_bout_list(prelim_bouts)}
+            {early_drawer_html}
+        </div>
+    </details>
+    """
+
+ticker_html = build_ticker_html(upcoming, custom_ticker)
+
+# Separate Lower Chassis: Future Bouts Slate
+slate_rows = []
+for ev in future_slate:
+    s_fa = ev["fighter_a"]
+    s_fb = ev["fighter_b"]
+    row_cls = "slate-row ppv-row" if ev.get("is_ppv") else "slate-row"
+    ppv_tag = '<span class="slate-ppv-tag">PPV</span>' if ev.get("is_ppv") else ""
+    title_suffix = " &middot; TITLE" if ev.get("is_title") else ""
+    tz_row = ev.get("timezone", "")
+    slate_rows.append(
+        f"""
+        <div class="{row_cls}">
+            <div class="date-tile">
+                <div class="date-mo">{ev["month"]}</div>
+                <div class="date-num">{ev["day"]}</div>
+            </div>
+            <div class="slate-center">
+                <div class="slate-matchup">{s_fa["name"]}<span class="slate-vs">VS</span>{s_fb["name"]}</div>
+                <div class="slate-sub">{ppv_tag}<strong>{ev["event"]}</strong>{title_suffix} &middot; {ev.get("location", "TBA")}</div>
+            </div>
+            <div class="slate-time-col">
+                <div class="slate-time">{ev["main_card_time"]}</div>
+                <div class="slate-wk">{ev["weekday"]} {tz_row}</div>
+            </div>
+        </div>
+        """
+    )
+
+# Optional Spoiler-Free Last Event Drawer (48h window)
+last_event_html = ""
+if show_last_event and last_event:
+    res_rows = []
+    for res in last_event.get("results", []):
+        row_cls = "bout-row title-bout" if res.get("main") else "bout-row"
+        res_rows.append(
             f"""
             <div class="{row_cls}">
-                <div class="date-tile">
-                    <div class="date-mo">{ev["month"]}</div>
-                    <div class="date-num">{ev["day"]}</div>
+                <div class="bout-wt">{res.get("wt", "")}</div>
+                <div class="bout-center">
+                    <div class="bout-fighters">
+                        <span class="result-winner">{res["winner"]}</span>
+                        <span class="slate-vs">DEF.</span>
+                        <span class="result-loser">{res["loser"]}</span>
+                    </div>
                 </div>
-                <div class="slate-center">
-                    <div class="slate-matchup">{s_fa["name"]}<span class="slate-vs">VS</span>{s_fb["name"]}</div>
-                    <div class="slate-sub">{ppv_tag}<strong>{ev["event"]}</strong>{title_suffix} &middot; {ev.get("location", "TBA")}</div>
-                </div>
-                <div class="slate-time-col">
-                    <div class="slate-time">{ev["main_card_time"]}</div>
-                    <div class="slate-wk">{ev["weekday"]} {tz_row}</div>
+                <div class="result-finish">
+                    <div>{res.get("method", "FIN")}</div>
+                    <div class="result-detail">{res.get("detail", "")}</div>
                 </div>
             </div>
             """
         )
+    last_event_html = f"""
+    <details class="last-drawer">
+        <summary class="last-summary">
+            <span><span class="last-tag">LAST EVENT</span>{last_event["event"]} &middot; {last_event["month"]} {last_event["day"]}</span>
+            <span class="nest-summary-right"><span>SPOILER-FREE &middot; TAP FOR RESULTS</span><span class="chev"></span></span>
+        </summary>
+        <div class="last-body">
+            {"".join(res_rows)}
+        </div>
+    </details>
+    """
 
-    html = f"""
-    <div class="board-stage">
-        <div class="{chassis_cls}">
-            <span class="screw tl"></span>
-            <span class="screw tr"></span>
-            <span class="screw bl"></span>
-            <span class="screw br"></span>
+# Assemble Full Page HTML
+full_html = f"""
+<div class="board-stage">
+    <div class="{chassis_cls}">
+        <span class="screw tl"></span>
+        <span class="screw tr"></span>
+        <span class="screw bl"></span>
+        <span class="screw br"></span>
 
-            <div class="bezel-bar">
-                <div>{sync_label}</div>
-                <div class="pilot-group">
-                    <span class="{pilot_cls}"></span>
-                    <span>{pilot_label}</span>
-                </div>
+        <div class="bezel-bar">
+            <div>SYNC {last_synced}</div>
+            <div class="pilot-group">
+                <span class="{pilot_cls}"></span>
+                <span>{pilot_label}</span>
             </div>
+        </div>
 
-            <div class="glass-cavity">
-                <div class="{hero_cls}">
+        <div class="glass-cavity">
+            <details class="doll-root">
+                <summary class="{hero_cls}">
                     <div class="portrait-wrap">
                         <img class="portrait-img left" src="{img_a}" alt="" />
                         <img class="portrait-img right" src="{img_b}" alt="" />
@@ -1262,200 +1352,45 @@ def render_home_screen():
                             <div class="{primary_cls}">{primary_html}</div>
                             <div class="hero-secondary">{secondary_html}</div>
                             <div class="hero-prelims">{prelim_line}</div>
+                            <div class="hero-expand-cue"><span>FULL CARD</span><span class="chev"></span></div>
                         </div>
                     </div>
-                </div>
+                </summary>
 
-                <div class="ticker-rail">
-                    <div class="ticker-track">{ticker_html}</div>
+                <div class="nest-layer-1">
+                    <div class="nest-header">
+                        <span>MAIN CARD</span>
+                        <span class="muted">{len(main_bouts)} BOUTS &middot; {hero["main_card_time"]} {tz}</span>
+                    </div>
+                    {render_bout_list(main_bouts)}
+                    {prelim_drawer_html}
                 </div>
+            </details>
+        </div>
 
-                {"".join(slate_rows)}
-            </div>
+        <div class="ticker-rail">
+            <div class="ticker-track">{ticker_html}</div>
         </div>
     </div>
-    """
-    st.markdown(clean_html(html), unsafe_allow_html=True)
 
-    # Single row of tactile hardware keys underneath chassis
-    btn_count = len(upcoming) + (1 if show_last_event else 0)
-    cols = st.columns(btn_count)
-    for idx, ev in enumerate(upcoming):
-        label = f'{ev["short_name"]} · {ev["month"]} {ev["day"]}'
-        btn_type = "primary" if idx == 0 else "secondary"
-        cols[idx].button(
-            label,
-            key=f"btn_ev_{ev['id']}",
-            type=btn_type,
-            use_container_width=True,
-            on_click=open_event,
-            args=(ev["id"],),
-        )
-    if show_last_event:
-        cols[-1].button(
-            "LAST EVENT",
-            key="btn_last_event",
-            type="secondary",
-            use_container_width=True,
-            on_click=open_last_event,
-        )
+    <div class="chassis">
+        <span class="screw tl"></span>
+        <span class="screw tr"></span>
+        <span class="screw bl"></span>
+        <span class="screw br"></span>
 
+        <div class="bezel-bar">
+            <div>UPCOMING SLATE</div>
+            <div>MAIN CARD</div>
+        </div>
 
-def render_event_detail(ev: dict):
-    active_sec = st.session_state.ufc_section
-    bouts = ev.get("card", {}).get(active_sec, [])
-    countdown_text, is_live_now, _ = get_countdown_label(ev, today)
-
-    chassis_cls = "chassis ppv-chassis" if ev.get("is_ppv") else "chassis"
-    pilot_cls = "pilot-led live" if is_live_now else "pilot-led"
-    ppv_badge = '<span class="badge-ppv" style="margin-left:8px;vertical-align:middle;">PPV</span>' if ev.get("is_ppv") else ""
-    tz = ev.get("timezone", "")
-
-    bouts_html = []
-    if bouts:
-        for b in bouts[:6]:
-            row_cls = "bout-row title-bout" if b.get("title") else "bout-row"
-            rds_cls = "bout-rds title-rds" if b.get("title") else "bout-rds"
-            rds_text = "TITLE · 5R" if b.get("title") else b.get("rds", "3 RDS")
-            bouts_html.append(
-                f"""
-                <div class="{row_cls}">
-                    <div class="bout-wt">{b.get("wt", "")}</div>
-                    <div class="bout-center">
-                        <div class="bout-fighters">{b["a"]}<span class="slate-vs">VS</span>{b["b"]}</div>
-                        <div class="bout-meta">{b.get("a_meta", "")} &nbsp;//&nbsp; {b.get("b_meta", "")}</div>
-                    </div>
-                    <div class="{rds_cls}">{rds_text}</div>
-                </div>
-                """
-            )
-        body_html = "".join(bouts_html)
-    else:
-        body_html = f'<div class="empty-section">{active_sec} BOUTS TO BE ANNOUNCED</div>'
-
-    html = f"""
-    <div class="board-stage">
-        <div class="{chassis_cls}">
-            <span class="screw tl"></span>
-            <span class="screw tr"></span>
-            <span class="screw bl"></span>
-            <span class="screw br"></span>
-
-            <div class="bezel-bar">
-                <div>{ev["event"]} // {active_sec}</div>
-                <div class="pilot-group">
-                    <span class="{pilot_cls}"></span>
-                    <span>{countdown_text}</span>
-                </div>
-            </div>
-
-            <div class="glass-cavity">
-                <div class="detail-header">
-                    <div>
-                        <div class="detail-title">{ev["event"]}{ppv_badge}</div>
-                        <div class="detail-sub">{ev.get("location", "TBA")}</div>
-                    </div>
-                    <div class="detail-right">
-                        <div class="detail-date">{ev["weekday"]} {ev["month"]} {ev["day"]}</div>
-                        <div class="detail-times">MAIN {ev["main_card_time"]} · PRELIM {ev.get("prelim_time", "TBA")} · EARLY {ev.get("early_prelim_time", "TBA")} {tz}</div>
-                    </div>
-                </div>
-                {body_html}
-            </div>
+        <div class="glass-cavity">
+            {"".join(slate_rows)}
         </div>
     </div>
-    """
-    st.markdown(clean_html(html), unsafe_allow_html=True)
 
-    # Nested card hardware button deck
-    cols = st.columns([1, 1.4, 1.4, 1.4])
-    cols[0].button("BACK", key="btn_back_ev", type="secondary", use_container_width=True, on_click=open_home)
-    for i, sec in enumerate(["MAIN CARD", "PRELIMS", "EARLY PRELIMS"], start=1):
-        count = len(ev.get("card", {}).get(sec, []))
-        sec_label = f"{sec} ({count})" if count else sec
-        cols[i].button(
-            sec_label,
-            key=f"btn_sec_{sec}",
-            type="primary" if active_sec == sec else "secondary",
-            use_container_width=True,
-            on_click=select_section,
-            args=(sec,),
-        )
+    {last_event_html}
+</div>
+"""
 
-
-def render_last_event_screen(ev: dict):
-    results = ev.get("results", [])
-    rows = []
-    for res in results[:6]:
-        row_cls = "bout-row title-bout" if res.get("main") else "bout-row"
-        rows.append(
-            f"""
-            <div class="{row_cls}">
-                <div class="bout-wt">{res.get("wt", "")}</div>
-                <div class="bout-center">
-                    <div class="bout-fighters">
-                        <span class="result-winner">{res["winner"]}</span>
-                        <span class="slate-vs">DEF.</span>
-                        <span class="result-loser">{res["loser"]}</span>
-                    </div>
-                </div>
-                <div class="result-finish">
-                    <div>{res.get("method", "FIN")}</div>
-                    <div class="result-detail">{res.get("detail", "")}</div>
-                </div>
-            </div>
-            """
-        )
-
-    body_html = "".join(rows) if rows else '<div class="empty-section">NO RESULTS RECORDED</div>'
-
-    html = f"""
-    <div class="board-stage">
-        <div class="chassis">
-            <span class="screw tl"></span>
-            <span class="screw tr"></span>
-            <span class="screw bl"></span>
-            <span class="screw br"></span>
-
-            <div class="bezel-bar">
-                <div>RECENT RESULTS // 48H WINDOW</div>
-                <div class="pilot-group">
-                    <span class="pilot-led"></span>
-                    <span>FINAL</span>
-                </div>
-            </div>
-
-            <div class="glass-cavity">
-                <div class="detail-header">
-                    <div>
-                        <div class="detail-title">{ev["event"]}</div>
-                        <div class="detail-sub">{ev.get("location", "TBA")}</div>
-                    </div>
-                    <div class="detail-right">
-                        <div class="detail-date">{ev["weekday"]} {ev["month"]} {ev["day"]}</div>
-                        <div class="detail-times">OFFICIAL MAIN CARD RESULTS</div>
-                    </div>
-                </div>
-                {body_html}
-            </div>
-        </div>
-    </div>
-    """
-    st.markdown(clean_html(html), unsafe_allow_html=True)
-
-    cols = st.columns([1, 4])
-    cols[0].button("BACK", key="btn_back_last", type="secondary", use_container_width=True, on_click=open_home)
-
-
-# ---------------------------------------------------------
-# 6. ROUTER
-# ---------------------------------------------------------
-current_view = st.session_state.ufc_view
-if current_view == "home":
-    render_home_screen()
-elif current_view == "last_event" and show_last_event:
-    render_last_event_screen(last_event)
-elif current_view in event_map:
-    render_event_detail(event_map[current_view])
-else:
-    render_home_screen()
+st.markdown(clean_html(full_html), unsafe_allow_html=True)
